@@ -25,7 +25,8 @@ A comprehensive IoT water management platform built with React, TypeScript, and 
 ## Technology Stack
 
 - **Frontend**: React 18, TypeScript, Tailwind CSS
-- **Backend**: Supabase (PostgreSQL, Authentication, Real-time)
+- **Backend**: Supabase (PostgreSQL, Authentication, Real-time), being replaced by a
+  self-hosted PostgreSQL + Node API: see [server/README.md](server/README.md)
 - **IoT Integration**: Notehub.io for device connectivity
 - **Charts**: Recharts for data visualization
 - **Icons**: Lucide React
@@ -101,6 +102,12 @@ The platform uses Supabase with the following main tables:
 ```bash
 npm run build
 ```
+
+### Self-hosted backend (Linode)
+
+The replacement for Supabase (PostgreSQL, the API in `server/` and Caddy) is
+deployed with Docker Compose on a Linode server: see
+[deploy/README.md](deploy/README.md).
 
 ### Deploy to Netlify
 

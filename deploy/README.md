@@ -10,18 +10,98 @@ Browser ──────────▶ Caddy        ──/*─────�
 
 ## 1. Server
 
+### Create the Linode
+
 1. Create a Linode: Ubuntu 24.04 LTS, shared CPU, 2–4 GB RAM. Turn on the
-   **Backups** add-on.
+   **Backups** add-on. Paste your computer's SSH public key into **SSH Keys**
+   (see below).
 2. Add a **Cloud Firewall**: allow TCP 80 and 443 from anywhere, TCP 22 only
    from your own IP; drop everything else.
-3. Point the portal's DNS record (A, and AAAA if you use IPv6) at the Linode.
-4. On the server:
-   ```sh
-   curl -fsSL https://get.docker.com | sh
-   git clone <this repository> /opt/meter-portal
-   cd /opt/meter-portal/deploy
-   cp .env.example .env && chmod 600 .env   # then fill it in
-   ```
+
+### DNS
+
+The auto-assigned IP addresses are fixed for the life of the Linode: they
+survive reboots, resizes and rebuilds, and change only if the Linode is
+deleted or moved to another data center. (A Linode *reserved IP* keeps the
+address across replacing the server; not needed for a single server.)
+
+1. Add an **A record** for the portal's hostname (e.g. `portal.example.com`)
+   pointing at the Linode's IPv4 address. Add an **AAAA record** for its IPv6
+   address only if the firewall also allows 80/443 over IPv6.
+2. Keep the TTL low (e.g. 300) while setting up.
+3. Check it resolves before starting Caddy: `dig +short portal.example.com`.
+   Caddy gets the HTTPS certificate from Let's Encrypt on its first start,
+   which fails until DNS points here and ports 80 and 443 are open.
+
+Reverse DNS only matters for sending email; skip it.
+
+### SSH keys
+
+**To log in to the server**, create the key on your own computer, not on the
+server:
+
+```sh
+ssh-keygen -t ed25519 -C "laptop -> linode"
+ssh-copy-id -i ~/.ssh/id_ed25519.pub root@<linode-ip>   # if not added at creation
+```
+
+Once key login works, turn off password logins (keep the current session open
+and test a new login before closing it):
+
+```sh
+sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/' /etc/ssh/sshd_config
+systemctl restart ssh
+```
+
+**For the server to pull this repository**, create a key on the server and
+add it as a read-only deploy key:
+
+```sh
+ssh-keygen -t ed25519 -C "linode deploy" -f ~/.ssh/id_ed25519 -N ""
+cat ~/.ssh/id_ed25519.pub
+```
+
+GitHub > `sonomicro/meter-mgt-portal-website` > **Settings > Deploy keys >
+Add deploy key**: paste it, leave "Allow write access" off. A deploy key gives
+access to this one repository only, and GitHub accepts a key as deploy key on
+one repository only. Test with `ssh -T git@github.com`.
+
+### Install
+
+```sh
+curl -fsSL https://get.docker.com | sh
+git clone git@github.com:sonomicro/meter-mgt-portal-website.git /opt/meter-portal
+cd /opt/meter-portal/deploy
+cp .env.example .env && chmod 600 .env   # then fill it in: see below
+```
+
+### Fill in `.env`
+
+| Variable | Value |
+|---|---|
+| `DOMAIN` | The hostname the A record points to, e.g. `portal.example.com`: no `https://`, no trailing slash. |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 24`. Hex, because the password goes inside a database URL where `@`, `/` or `:` would break it. |
+| `SESSION_SECRET` | `openssl rand -hex 32`. Signs login cookies; changing it logs everyone out. |
+| `SESSION_HOURS` | How long a login lasts; default 12. |
+| `NOTEHUB_PROJECT_UID` | The project UID (`app:...`), from the project's Settings in Notehub. |
+| `NOTEHUB_CLIENT_ID`, `NOTEHUB_CLIENT_SECRET` | Notehub API client credentials. Create new ones for this server: the old client secret was committed to this repository's `.env.example` and should be treated as leaked, then deleted in Notehub once nothing uses it. |
+| `NOTEHUB_AUTH_TOKEN` | Only instead of the client ID and secret; otherwise leave empty. |
+| `NOTEHUB_WEBHOOK_SECRET` | `openssl rand -hex 32`. The same value goes in the Notehub route's `Authorization: Bearer` header (step 3). Without it the webhook refuses every call. |
+
+All three random values at once:
+
+```sh
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+echo "SESSION_SECRET=$(openssl rand -hex 32)"
+echo "NOTEHUB_WEBHOOK_SECRET=$(openssl rand -hex 32)"
+```
+
+Leave out `DATABASE_URL`, `PORT` and `TRUST_PROXY` (set by
+`docker-compose.yml`), `COOKIE_SECURE` (must stay unset in production so
+cookies are marked Secure) and `ALLOWED_ORIGINS` (only needed if the frontend
+is ever served from a different domain than the API). Never commit `.env`.
+
+Check it: `docker compose config -q && echo ok` reports any missing value.
 
 ## 2. Import the Supabase database
 
