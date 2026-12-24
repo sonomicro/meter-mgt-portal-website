@@ -1,0 +1,16 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+
+	# The frontend moves here in the next phase: the built site (dist/)
+	# mounted at /srv, served as a single-page app.
+	#   root * /srv
+	#   try_files {path} /index.html
+	#   file_server
+	handle {
+		respond "Meter management API" 200
+	}
+}
