@@ -5,11 +5,20 @@ import { processNotehubEvent, WebhookError } from '../webhook/process.js';
 
 export const webhookRoutes = new Hono();
 
-function secretMatches(header: string | undefined, secret: string): boolean {
-  if (!header?.startsWith('Bearer ')) return false;
-  const given = Buffer.from(header.slice(7));
-  const expected = Buffer.from(secret);
-  return given.length === expected.length && timingSafeEqual(given, expected);
+/** Why the Authorization header was refused, or null if it matches. Never includes the secret. */
+function secretMismatch(header: string | undefined, secret: string): string | null {
+  if (!header) return 'no Authorization header';
+  const match = /^bearer\s+(.+)$/i.exec(header.trim());
+  if (!match) {
+    const scheme = /^\s*([A-Za-z]+)\s/.exec(header)?.[1] ?? 'none';
+    return `Authorization header is not "Bearer <secret>" (scheme: ${scheme}, length ${header.length})`;
+  }
+  const given = Buffer.from(match[1].trim());
+  const expected = Buffer.from(secret.trim());
+  if (given.length !== expected.length) {
+    return `secret has length ${given.length}, expected ${expected.length}`;
+  }
+  return timingSafeEqual(given, expected) ? null : 'secret does not match';
 }
 
 // Notehub route target: POST https://<host>/api/webhooks/notehub with an
@@ -21,7 +30,9 @@ webhookRoutes.post('/notehub', async (c) => {
     console.error('notehub-webhook: NOTEHUB_WEBHOOK_SECRET is not set, refusing the call');
     return c.json({ error: 'Webhook is not configured' }, 503);
   }
-  if (!secretMatches(c.req.header('authorization'), secret)) {
+  const mismatch = secretMismatch(c.req.header('authorization'), secret);
+  if (mismatch) {
+    console.warn(`notehub-webhook: refused: ${mismatch}`);
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
