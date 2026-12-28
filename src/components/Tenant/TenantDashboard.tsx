@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Droplets, Wifi, AlertTriangle, Battery } from 'lucide-react';
 import { DeviceService } from '../../services/database';
 import { getCurrentUser } from '../../services/auth';
-import type { Database } from '../../lib/supabase';
+import type { Database } from '../../lib/dbTypes';
 import { averageBattery, batteryLabel, hasBatteryBoard } from '../../lib/battery';
 
 type Device = Database['public']['Tables']['devices']['Row'];

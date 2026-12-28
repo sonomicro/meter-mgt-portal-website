@@ -1,12 +1,19 @@
 # Self-hosted deployment (Linode)
 
-Replaces Supabase with PostgreSQL and our own API (`server/`), behind Caddy
-for HTTPS. Everything runs from `docker-compose.yml` in this folder.
+Replaces Supabase and Netlify with PostgreSQL, our own API (`server/`) and
+the frontend, behind Caddy for HTTPS. Everything runs from
+`docker-compose.yml` in this folder.
 
 ```
-Notehub ──webhook──▶ Caddy (443) ──/api/*──▶ api (Node, server/) ──▶ db (PostgreSQL 17)
-Browser ──────────▶ Caddy        ──/*─────▶ frontend (next phase)
+Notehub ──webhook──▶ Caddy (443) ──/api/*, /uploads/*──▶ api (Node, server/) ──▶ db (PostgreSQL 17)
+Browser ──────────▶ Caddy        ──everything else──▶ frontend (built into the Caddy image)
 ```
+
+The frontend is built inside Docker (`web.Dockerfile`: `npm run build`, then
+the files and the `Caddyfile` copied into a Caddy image), so
+`docker compose up -d --build` deploys the frontend, the API and the Caddy
+config together. Unknown paths get `index.html`, so the app's own screens,
+including the public NFC page `/s`, work on reload.
 
 ## 1. Server
 
@@ -138,8 +145,10 @@ docker compose run --rm api node dist/cli/create-admin.js you@example.com "Your 
 
 ## 3. Run in parallel with Supabase
 
-Until the frontend moves over, Supabase stays the live system. To prove the
-new backend on real traffic, send Notehub events to both:
+Until the switch-over, Supabase and the Netlify site stay the live system.
+The portal on `https://<DOMAIN>` is a full second copy: log in there with the
+same accounts (the import copied the passwords). To prove the new backend on
+real traffic, send Notehub events to both:
 
 1. Notehub > project > **Routes** > add a route (General HTTP/HTTPS):
    URL `https://<DOMAIN>/api/webhooks/notehub`, header
@@ -149,9 +158,17 @@ new backend on real traffic, send Notehub events to both:
 3. After a few days, compare a device's `total_usage`, `last_seen` and recent
    `device_data` rows in both databases.
 
-At the switch-over (with the frontend phase), run the import once more into a
-fresh database so the new one starts from Supabase's final state, followed by
-`migrate.js` and `import-logos.js`, then remove the Supabase route.
+### Switch-over
+
+1. Point the final domain (e.g. `portal.sonomicro.com`) at the Linode and set
+   `DOMAIN` in `.env` to it; `docker compose up -d` gets its certificate.
+2. Run the import once more into a fresh database so the new one starts from
+   Supabase's final state, followed by `migrate.js` and `import-logos.js`.
+3. Remove the Supabase route in Notehub; keep the one to `<DOMAIN>`.
+4. Turn the Netlify site into the redirect below.
+5. Rotate the secrets that were ever shared or committed (Supabase keys,
+   the old Notehub client secret, the database password), then pause or
+   delete the Supabase project once nothing uses it.
 
 ### The NFC page and the old Netlify address
 
@@ -190,6 +207,23 @@ cd /opt/meter-portal && git pull
 cd deploy && docker compose up -d --build
 docker compose run --rm api node dist/migrate.js   # applies new files in server/db/migrations/
 ```
+
+`--build` rebuilds the frontend and the API from what `git pull` fetched;
+without it the containers keep the old code (`docker compose run` never
+builds). The `Caddyfile` is built into the Caddy image too, so a change to it
+also needs `--build`.
+
+## Working on the frontend locally
+
+```sh
+npm install
+npm run dev                                                # uses an API on http://localhost:3000 (server/README.md)
+API_TARGET=https://85-159-209-33.sslip.io npm run dev      # or the server's (live!) data
+```
+
+The dev server forwards `/api` and `/uploads` to `API_TARGET`, so the
+browser sees a single address and the session cookie works as in
+production.
 
 ## API endpoints
 
@@ -236,5 +270,5 @@ whatever ids or filters they send; admins reach everything.
 | `legacy-auth-migrate`   | built into `/api/auth/login`                   | —              |
 | `setup-initial-users`   | not ported (demo seed data)                    | —              |
 
-Sessions are an HttpOnly cookie, so the browser must call the API on the
-same domain, which it will once the frontend is served by Caddy here.
+Sessions are an HttpOnly cookie, so the browser calls the API on the same
+domain: Caddy serves both here, and `npm run dev` proxies `/api`.

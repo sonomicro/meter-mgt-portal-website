@@ -1,4 +1,6 @@
-import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
+
+// Daily usage rows from the API (admins only); the totals are added up here.
 
 export interface DeviceDataUsage {
   device_id: string;
@@ -6,6 +8,7 @@ export interface DeviceDataUsage {
   event_count: number;
   period_start: string;
   period_end: string;
+  created_at: string;
 }
 
 export interface WebhookUsage {
@@ -47,63 +50,25 @@ export const getDeviceDataUsage = async (
   endDate: Date,
   deviceId?: string
 ): Promise<DeviceDataUsage[]> => {
-  let query = supabase
-    .from('device_data_usage')
-    .select('*')
-    .gte('period_start', startDate.toISOString())
-    .lte('period_end', endDate.toISOString())
-    .order('period_start', { ascending: true });
-
-  if (deviceId) {
-    query = query.eq('device_id', deviceId);
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    console.error('Error fetching device data usage:', error);
-    throw error;
-  }
-
-  return data || [];
+  return api.get<DeviceDataUsage[]>('/usage/devices', {
+    from: startDate.toISOString(),
+    to: endDate.toISOString(),
+    device_id: deviceId,
+  });
 };
 
 export const getWebhookUsage = async (
   startDate: Date,
   endDate: Date
 ): Promise<WebhookUsage[]> => {
-  const { data, error } = await supabase
-    .from('webhook_usage')
-    .select('*')
-    .gte('period_start', startDate.toISOString())
-    .lte('period_end', endDate.toISOString())
-    .order('period_start', { ascending: true });
-
-  if (error) {
-    console.error('Error fetching webhook usage:', error);
-    throw error;
-  }
-
-  return data || [];
+  return api.get<WebhookUsage[]>('/usage/webhooks', { from: startDate.toISOString(), to: endDate.toISOString() });
 };
 
 export const getProxyUsage = async (
   startDate: Date,
   endDate: Date
 ): Promise<ProxyUsage[]> => {
-  const { data, error } = await supabase
-    .from('proxy_usage')
-    .select('*')
-    .gte('period_start', startDate.toISOString())
-    .lte('period_end', endDate.toISOString())
-    .order('period_start', { ascending: true });
-
-  if (error) {
-    console.error('Error fetching proxy usage:', error);
-    throw error;
-  }
-
-  return data || [];
+  return api.get<ProxyUsage[]>('/usage/proxy', { from: startDate.toISOString(), to: endDate.toISOString() });
 };
 
 export const getTotalDataUsage = async (
@@ -129,14 +94,7 @@ export const getDeviceUsageStats = async (
   endDate: Date
 ): Promise<DeviceUsageStats[]> => {
   try {
-    const { data: deviceUsage, error } = await supabase
-      .from('device_data_usage')
-      .select('device_id, bytes_received, event_count, created_at')
-      .gte('period_start', startDate.toISOString())
-      .lte('period_end', endDate.toISOString())
-      .order('created_at', { ascending: true });
-
-    if (error) throw error;
+    const deviceUsage = await getDeviceDataUsage(startDate, endDate);
 
     const statsMap = new Map<string, DeviceUsageStats>();
 

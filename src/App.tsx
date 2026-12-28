@@ -13,16 +13,10 @@ import WaterUsage from './components/Tenant/WaterUsage';
 import FleetManagement from './components/Tenant/FleetManagement';
 import Alerts from './components/Tenant/Alerts';
 import TenantSettings from './components/Tenant/TenantSettings';
-import { AuthService } from './services/auth';
+import { AuthService, clearCurrentUser } from './services/auth';
 import { TenantService } from './services/database';
+import { setUnauthorizedHandler } from './lib/api';
 import { User } from './types';
-
-// Expose AuthService globally for debugging
-if (typeof window !== 'undefined') {
-  (window as any).AuthService = AuthService;
-  console.log('🔧 AuthService exposed to window for debugging');
-  console.log('Available methods:', Object.getOwnPropertyNames(AuthService));
-}
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -31,35 +25,15 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [tenantLogo, setTenantLogo] = useState<string | null>(null);
 
-  // Check for existing session on app load
+  // The session is a cookie: ask the server who is signed in.
   useEffect(() => {
     const checkSession = async () => {
       try {
-        // Check for stored demo session first
-        const storedUser = localStorage.getItem('currentUser');
-        if (storedUser) {
-          const userData = JSON.parse(storedUser);
-          setUser(userData);
-
-          // Load tenant customization if user is a tenant
-          if (userData.role === 'tenant') {
-            loadTenantCustomization(userData.id);
-          }
-
-          setLoading(false);
-          return;
-        }
-
-        // Only check Supabase if configured
-        if (AuthService.isSupabaseConfigured()) {
-          const currentUser = await AuthService.getCurrentUser();
-          if (currentUser) {
-            setUser(currentUser);
-
-            // Load tenant customization if user is a tenant
-            if (currentUser.role === 'tenant') {
-              loadTenantCustomization(currentUser.id);
-            }
+        const currentUser = await AuthService.getCurrentUser();
+        if (currentUser) {
+          setUser(currentUser);
+          if (currentUser.role === 'tenant') {
+            loadTenantCustomization(currentUser.id);
           }
         }
       } catch (error) {
@@ -70,6 +44,14 @@ function App() {
     };
 
     checkSession();
+
+    // A request that finds the session expired or ended returns to the login page.
+    setUnauthorizedHandler(() => {
+      clearCurrentUser();
+      setUser(null);
+      setTenantLogo(null);
+    });
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   const loadTenantCustomization = async (tenantId: string) => {
@@ -95,8 +77,6 @@ function App() {
 
   const handleLogout = async () => {
     try {
-      // Clear demo session
-      localStorage.removeItem('currentUser');
       await AuthService.signOut();
       setUser(null);
       setActiveTab('dashboard');

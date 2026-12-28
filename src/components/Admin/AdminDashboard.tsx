@@ -1,7 +1,7 @@
 import React from 'react';
 import { Users, Database, Activity, AlertTriangle } from 'lucide-react';
 import { TenantService, DeviceService, AlertService } from '../../services/database';
-import type { Database as SupabaseDatabase } from '../../lib/supabase';
+import type { Database as SupabaseDatabase } from '../../lib/dbTypes';
 
 type Tenant = SupabaseDatabase['public']['Tables']['tenants']['Row'];
 type Device = SupabaseDatabase['public']['Tables']['devices']['Row'];

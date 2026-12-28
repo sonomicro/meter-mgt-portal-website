@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AlertTriangle, CheckCircle, Clock, Filter, Search, Bell, BellOff, X, Check } from 'lucide-react';
 import { AlertService, DeviceService } from '../../services/database';
 import { getCurrentUser } from '../../services/auth';
-import type { Database } from '../../lib/supabase';
+import type { Database } from '../../lib/dbTypes';
 
 type Alert = Database['public']['Tables']['alerts']['Row'] & {
   devices?: {

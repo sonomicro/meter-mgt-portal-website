@@ -1,6 +1,6 @@
 # SonoMicro - Water Flow Monitoring Platform
 
-A comprehensive IoT water management platform built with React, TypeScript, and Supabase. Monitor water usage, manage device fleets, and track analytics across multiple tenants.
+A comprehensive IoT water management platform built with React, TypeScript, PostgreSQL and a Node API. Monitor water usage, manage device fleets, and track analytics across multiple tenants.
 
 ## Features
 
@@ -25,8 +25,8 @@ A comprehensive IoT water management platform built with React, TypeScript, and 
 ## Technology Stack
 
 - **Frontend**: React 18, TypeScript, Tailwind CSS
-- **Backend**: Supabase (PostgreSQL, Authentication, Real-time), being replaced by a
-  self-hosted PostgreSQL + Node API: see [server/README.md](server/README.md)
+- **Backend**: self-hosted PostgreSQL + Node (Hono) API, see [server/README.md](server/README.md);
+  it replaced Supabase (`supabase/` is kept for reference and the data import)
 - **IoT Integration**: Notehub.io for device connectivity
 - **Charts**: Recharts for data visualization
 - **Icons**: Lucide React
@@ -36,94 +36,50 @@ A comprehensive IoT water management platform built with React, TypeScript, and 
 
 ### Prerequisites
 
-- Node.js 18+ and npm
-- Supabase account and project
-- (Optional) Notehub.io account for IoT device integration
+- Node.js 22 and npm
+- Docker (for a local database)
+- (Optional) Notehub.io credentials, for device commands and fleet sync
 
 ### Installation
 
-1. Clone the repository:
-```bash
-git clone <your-repo-url>
-cd sonomicro-platform
-```
-
-2. Install dependencies:
 ```bash
 npm install
 ```
 
-3. Set up environment variables:
+The frontend has no keys or settings: it calls the API at `/api` on its own
+address. Start the API and a local database as described in
+[server/README.md](server/README.md), then:
+
 ```bash
-cp .env.example .env
-```
-
-4. Configure your `.env` file with your Supabase credentials:
-```env
-VITE_SUPABASE_URL=your_supabase_project_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-VITE_SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
-
-# Optional - for IoT device integration
-VITE_NOTEHUB_PROJECT_UID=your_notehub_project_uid
-VITE_NOTEHUB_AUTH_TOKEN=your_notehub_auth_token
-```
-
-5. Set up the database:
-   - Run the SQL migrations in the `supabase/migrations/` directory
-   - Or use the Supabase CLI to apply migrations
-
-6. Start the development server:
-```bash
-npm run dev
+npm run dev                                             # forwards /api to http://localhost:3000
+API_TARGET=https://<server-domain> npm run dev          # or to the server's (live) data
 ```
 
 ## Database Setup
 
-The platform uses Supabase with the following main tables:
-
-- **admins**: System administrators
-- **tenants**: Customer accounts
-- **devices**: IoT water monitoring devices
-- **device_data**: Time-series sensor data
-- **device_settings**: Device configuration
-- **alerts**: System notifications and alerts
+PostgreSQL with these main tables: `admins`, `tenants`, `devices`,
+`device_data` (readings), `device_env_data`, `device_quality_data`, `alerts`,
+`fleet_groups` and `leak_detection_settings`. Logins are in `auth.users`.
+Schema changes are files in `server/db/migrations/`.
 
 ### Initial Setup
 
-1. Create your first admin account through the login interface
+1. Create the first admin on the server: `create-admin` (see deploy/README.md)
 2. Use the admin dashboard to create tenant accounts
-3. Tenants can then add and manage their devices
+3. Assign devices to tenants
 
 ## Deployment
 
-### Build for Production
-
-```bash
-npm run build
-```
-
-### Self-hosted backend (Linode)
-
-The replacement for Supabase (PostgreSQL, the API in `server/` and Caddy) is
-deployed with Docker Compose on a Linode server: see
-[deploy/README.md](deploy/README.md).
-
-### Deploy to Netlify
-
-The project is configured for easy deployment to Netlify:
-
-1. Connect your GitHub repository to Netlify
-2. Set the build command to `npm run build`
-3. Set the publish directory to `dist`
-4. Add your environment variables in Netlify's dashboard
+Frontend, API, database and Caddy (HTTPS) run with Docker Compose on a Linode
+server: see [deploy/README.md](deploy/README.md). The old Netlify site stays
+only as a redirect for the address in the meters' NFC tags.
 
 ## IoT Device Integration
 
 The platform supports integration with Notehub.io for real-time device connectivity:
 
-1. Configure your Notehub project credentials in `.env`
-2. Use the webhook endpoint at `/supabase/functions/notehub-webhook/`
+1. Configure the Notehub project and token in the server's `deploy/.env`
+2. Route Notehub events to `https://<domain>/api/webhooks/notehub`
 3. Devices send sensor data via Notecard cellular/WiFi modules
 
 ### Supported Data Types
@@ -137,12 +93,7 @@ The platform supports integration with Notehub.io for real-time device connectiv
 
 ## API Documentation
 
-The platform uses Supabase's auto-generated REST API. Key endpoints include:
-
-- `/rest/v1/tenants` - Tenant management
-- `/rest/v1/devices` - Device operations
-- `/rest/v1/device_data` - Sensor data
-- `/rest/v1/alerts` - Alert management
+The API's endpoints are listed in [deploy/README.md](deploy/README.md#api-endpoints).
 
 ## Contributing
 
@@ -165,6 +116,5 @@ For support and questions:
 
 ## Acknowledgments
 
-- Built with [Supabase](https://supabase.com) for backend infrastructure
 - IoT connectivity powered by [Blues Wireless Notehub](https://notehub.io)
 - UI components styled with [Tailwind CSS](https://tailwindcss.com)

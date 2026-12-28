@@ -37,8 +37,11 @@ services:
     volumes:
       - uploads:/data/uploads
 
+  # Caddy, with the frontend built in (see web.Dockerfile).
   caddy:
-    image: caddy:2
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
     restart: unless-stopped
     depends_on:
       - api
@@ -49,7 +52,6 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
 

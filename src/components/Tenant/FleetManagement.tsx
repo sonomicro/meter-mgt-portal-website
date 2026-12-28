@@ -3,7 +3,7 @@ import { Plus, Search, MoreVertical, CreditCard as Edit, Trash2, Wifi, WifiOff, 
 import { EnvironmentCell } from '../Shared/DeviceTelemetry';
 import { DeviceService, FleetGroupService } from '../../services/database';
 import { getCurrentUser } from '../../services/auth';
-import type { Database } from '../../lib/supabase';
+import type { Database } from '../../lib/dbTypes';
 import { batteryLabel, batteryReading, hasBatteryBoard } from '../../lib/battery';
 import type { User } from '../../types';
 
@@ -317,7 +317,7 @@ export default function FleetManagement({ user }: FleetManagementProps) {
       await DeviceService.updateDevice(selectedDevice.id, {
         alias: deviceEdit.alias || null,
         fleet_group_id: deviceEdit.fleet_group_id
-      }, true);
+      });
       await loadDevices();
       setShowEditDeviceModal(false);
       setSelectedDevice(null);
@@ -339,7 +339,7 @@ export default function FleetManagement({ user }: FleetManagementProps) {
       await DeviceService.updateDevice(device.id, {
         parked: park,
         parked_at: park ? new Date().toISOString() : null
-      }, true);
+      });
       await loadDevices();
     } catch (error) {
       console.error('Error updating device parking:', error);
@@ -462,7 +462,7 @@ export default function FleetManagement({ user }: FleetManagementProps) {
       // Update local database with notehub config
       await DeviceService.updateDevice(selectedDevice.id, {
         notehub_config: { ...(selectedDevice.notehub_config as Record<string, unknown> || {}), ...settingsToSave }
-      }, true);
+      });
 
       // Send environment variables to Notehub via device command
       if (selectedDevice.notehub_device_uid) {

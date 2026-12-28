@@ -1,50 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
+// Row types for the portal's database tables, as the API returns them.
+// (Formerly in lib/supabase.ts; the API returns the same rows.)
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-const supabaseServiceKey = import.meta.env.VITE_SUPABASE_SERVICE_ROLE_KEY;
-
-// Check if Supabase is properly configured
-export const isSupabaseConfigured = !!(
-  supabaseUrl && 
-  supabaseAnonKey && 
-  supabaseUrl !== 'https://placeholder.supabase.co' && 
-  supabaseAnonKey !== 'placeholder-key'
-);
-
-if (!isSupabaseConfigured) {
-  console.warn('Supabase not configured properly. Please check your environment variables.');
-  console.log('VITE_SUPABASE_URL:', supabaseUrl ? 'Set' : 'Missing');
-  console.log('VITE_SUPABASE_ANON_KEY:', supabaseAnonKey ? 'Set' : 'Missing');
-} else {
-  console.log('✅ Supabase configured successfully');
-  console.log('📍 URL:', supabaseUrl);
-  console.log('🔑 Anon Key (first 50 chars):', supabaseAnonKey?.substring(0, 50) + '...');
-}
-
-export const supabase = createClient(
-  supabaseUrl!,
-  supabaseAnonKey!,
-  {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-    }
-  }
-);
-
-// Service role client for authentication queries (bypasses RLS)
-export const supabaseServiceRole = supabaseServiceKey ? createClient(
-  supabaseUrl!,
-  supabaseServiceKey!,
-  {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false
-    }
-  }
-) : null;
-// Database types
 export interface Database {
   public: {
     Tables: {

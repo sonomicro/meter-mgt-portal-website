@@ -3,8 +3,7 @@ import { Plus, Search, MoreVertical, Edit, Trash2, Eye, UserPlus, Building, Mail
 import { TenantService, DeviceService } from '../../services/database';
 import { getTotalDataUsage, getWebhookUsage, getProxyUsage } from '../../services/dataUsage';
 import { DeviceFleetAssignmentService } from '../../services/deviceFleetAssignment';
-import { supabase } from '../../lib/supabase';
-import type { Database as SupabaseDatabase } from '../../lib/supabase';
+import type { Database as SupabaseDatabase } from '../../lib/dbTypes';
 import type { User } from '../../types';
 import { batteryLabel, hasBatteryBoard } from '../../lib/battery';
 
@@ -155,7 +154,8 @@ export default function TenantManagement({ user }: TenantManagementProps) {
         phone: newTenant.phone || null,
         address: newTenant.address || null,
         plan: newTenant.plan,
-        password_hash: await hashPassword(newTenant.password)
+        // The server creates the login with this password (hashed there).
+        password: newTenant.password
       };
       
       await TenantService.createTenant(tenantData);
@@ -164,7 +164,7 @@ export default function TenantManagement({ user }: TenantManagementProps) {
       setShowAddModal(false);
     } catch (error) {
       console.error('Error creating tenant:', error);
-      alert('Failed to create tenant. Please try again.');
+      alert('Failed to create tenant: ' + (error as Error).message);
     }
   };
 
@@ -192,7 +192,7 @@ export default function TenantManagement({ user }: TenantManagementProps) {
             return;
           }
 
-          updateData.password_hash = await hashPassword(newTenant.password);
+          updateData.password = newTenant.password;
         }
         
         await TenantService.updateTenant(selectedTenant.id, updateData);
@@ -202,7 +202,7 @@ export default function TenantManagement({ user }: TenantManagementProps) {
         setNewTenant({ name: '', email: '', company: '', phone: '', address: '', plan: 'basic', password: '', confirmPassword: '' });
       } catch (error) {
         console.error('Error updating tenant:', error);
-        alert('Failed to update tenant. Please try again.');
+        alert('Failed to update tenant: ' + (error as Error).message);
       }
     }
   };
@@ -221,29 +221,7 @@ export default function TenantManagement({ user }: TenantManagementProps) {
         return;
       }
 
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        alert('You must be logged in to perform this action');
-        return;
-      }
-
-      const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-reset-password`;
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          tenantId: selectedTenant.id,
-          newPassword: newPassword
-        })
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to reset password');
-      }
+      await TenantService.resetPassword(selectedTenant.id, newPassword);
 
       alert('Password reset successfully');
       setShowResetPasswordModal(false);
@@ -319,8 +297,7 @@ export default function TenantManagement({ user }: TenantManagementProps) {
       // Use the shared assignment service
       await DeviceFleetAssignmentService.assignDevicesToTenant(
         deviceIds,
-        selectedTenant.id,
-        selectedTenant.company
+        selectedTenant.id
       );
 
       setSelectedDeviceIds(new Set());
