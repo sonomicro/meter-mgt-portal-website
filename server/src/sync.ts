@@ -1,4 +1,5 @@
 import { HTTPException } from 'hono/http-exception';
+import type { TransactionSql } from 'postgres';
 import { sql } from './db.js';
 import { notehubFetch, notehubJson, NotehubError, projectPath } from './notehub.js';
 
@@ -281,6 +282,22 @@ export interface AssignResult {
  * Notehub fleet. The database change always happens; a Notehub failure is
  * reported per device, as before.
  */
+/**
+ * After a device changes tenant: takes it out of a fleet group that belongs to
+ * another tenant, and deletes the device-specific leak settings that other
+ * tenants made for it. Its readings, usage and NFC taps are history and stay.
+ */
+export async function dropOtherTenantsSettings(tx: TransactionSql, deviceId: string, tenantId: string | null) {
+  await tx`
+    update devices d set fleet_group_id = null
+    from fleet_groups g
+    where d.id = ${deviceId} and g.id = d.fleet_group_id
+      and g.tenant_id is distinct from ${tenantId}`;
+  await tx`
+    delete from leak_detection_settings
+    where device_id = ${deviceId} and tenant_id is distinct from ${tenantId}`;
+}
+
 export async function assignDevices(deviceIds: string[], tenantId: string | null, useNotehub: boolean): Promise<AssignResult[]> {
   let fleetUid: string | null = null;
   let fleetError: string | undefined;
@@ -296,9 +313,13 @@ export async function assignDevices(deviceIds: string[], tenantId: string | null
   const results: AssignResult[] = [];
   for (const deviceId of deviceIds) {
     // Assigning a deleted device puts it back into use.
-    const [device] = await sql`
-      update devices set tenant_id = ${tenantId}, deleted_at = null, deleted_by = null
-      where id = ${deviceId} returning notehub_device_uid`;
+    const device = await sql.begin(async (tx) => {
+      const [row] = await tx`
+        update devices set tenant_id = ${tenantId}, deleted_at = null, deleted_by = null
+        where id = ${deviceId} returning notehub_device_uid`;
+      if (row) await dropOtherTenantsSettings(tx, deviceId, tenantId);
+      return row;
+    });
     if (!device) {
       results.push({ deviceId, success: false, error: 'Device not found' });
       continue;

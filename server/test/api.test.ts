@@ -331,6 +331,34 @@ describe('data API', { skip: !dbUrl && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal(back.json.results[0].success, true);
   });
 
+  test('moving a device to another tenant drops the old tenant\'s group and leak settings', async () => {
+    const settingsOf = async (id: string) =>
+      (await sql`select tenant_id from leak_detection_settings where device_id = ${id}`).map((r) => r.tenant_id);
+    const groupOf = async (id: string) => (await sql`select fleet_group_id from devices where id = ${id}`)[0].fleet_group_id;
+
+    // Tenant b puts its device in its group and gives it its own leak settings.
+    assert.equal((await call('b', 'PATCH', `/api/devices/${ids.dev_b}`, { fleet_group_id: ids.group_b })).status, 200);
+    assert.equal((await call('b', 'PUT', '/api/leak-settings', { device_id: ids.dev_b, min_flow_rate_threshold: 3 })).status, 200);
+
+    // Re-assigning to the same tenant changes nothing.
+    await call('admin', 'POST', '/api/devices/assign', { device_ids: [ids.dev_b], tenant_id: ids.tenant_b });
+    assert.equal(await groupOf(ids.dev_b), ids.group_b);
+    assert.deepEqual(await settingsOf(ids.dev_b), [ids.tenant_b]);
+
+    // Assigning to tenant a removes both, and tenant a can use the device.
+    await call('admin', 'POST', '/api/devices/assign', { device_ids: [ids.dev_b], tenant_id: ids.tenant_a });
+    assert.equal(await groupOf(ids.dev_b), null);
+    assert.deepEqual(await settingsOf(ids.dev_b), []);
+    assert.equal((await call('a', 'PUT', '/api/leak-settings', { device_id: ids.dev_b, enabled: false })).status, 200);
+
+    // An admin edit that changes the tenant does the same.
+    await sql`update devices set fleet_group_id = null where id = ${ids.dev_b}`;
+    assert.equal((await call('admin', 'PATCH', `/api/devices/${ids.dev_b}`, { tenant_id: ids.tenant_b, fleet_group_id: ids.group_b })).status, 200);
+    assert.equal(await groupOf(ids.dev_b), ids.group_b, 'a group of the new tenant is kept');
+    assert.deepEqual(await settingsOf(ids.dev_b), []);
+    assert.equal((await call('b', 'GET', '/api/devices')).json.some((d: any) => d.id === ids.dev_b), true);
+  });
+
   test('admins can add admins', async () => {
     const r = await call('admin', 'POST', '/api/admin/admins', { email: `admin2-${run}@example.com`, password: 'second-admin', name: 'Second' });
     assert.equal(r.status, 201);

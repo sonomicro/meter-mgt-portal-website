@@ -15,7 +15,7 @@ import { type AppEnv, requireAdmin, requireUser, type Session } from '../auth.js
 import { sql } from '../db.js';
 import { jsonBody } from '../http.js';
 import { notehubConfigured } from '../notehub.js';
-import { assignDevices, syncDevice } from '../sync.js';
+import { assignDevices, dropOtherTenantsSettings, syncDevice } from '../sync.js';
 
 export const deviceRoutes = new Hono<AppEnv>();
 deviceRoutes.use('*', requireUser);
@@ -133,7 +133,10 @@ deviceRoutes.patch('/:id', async (c) => {
   if (Object.keys(fields).length === 0) badRequest('Nothing to update');
   await checkFields(fields, id, 'tenant_id' in fields ? (fields.tenant_id as string | null) : tenantId);
 
-  await sql`update devices set ${sql(fields)} where id = ${id}`;
+  await sql.begin(async (tx) => {
+    await tx`update devices set ${sql(fields)} where id = ${id}`;
+    if ('tenant_id' in fields) await dropOtherTenantsSettings(tx, id, fields.tenant_id as string | null);
+  });
   return c.json(await loadDevice(id));
 });
 
