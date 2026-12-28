@@ -41,8 +41,10 @@ function coordinates(lat: number, lon: number) {
 }
 
 async function findOrRegisterDevice(event: NotehubEvent): Promise<DeviceRow> {
+  // A device deleted in the portal is treated as parked: its readings are
+  // still stored, but it raises no alerts.
   const [found] = await sql<DeviceRow[]>`
-    select id, name, tenant_id, battery_present, parked
+    select id, name, tenant_id, battery_present, (parked or deleted_at is not null) as parked
     from devices where notehub_device_uid = ${event.device} limit 1`;
   if (found) return found;
 

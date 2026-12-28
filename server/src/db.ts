@@ -9,4 +9,11 @@ export const sql = postgres(config.databaseUrl, {
   // Optional fields in webhook payloads are often undefined: store them as NULL.
   transform: { undefined: null },
   onnotice: () => {},
+  // Return values as the Supabase API did, which the frontend relies on:
+  // numeric and bigint as numbers (postgres.js gives strings; nothing here
+  // comes near 2^53), and date as the plain 'YYYY-MM-DD' text, not a Date.
+  types: {
+    number: { to: 1700, from: [1700, 20], serialize: (x: unknown) => String(x), parse: (x: string) => Number(x) },
+    plainDate: { to: 1082, from: [1082], serialize: (x: unknown) => String(x), parse: (x: string) => x },
+  },
 });

@@ -34,6 +34,8 @@ services:
       DATABASE_URL: postgres://meter:${POSTGRES_PASSWORD}@db:5432/meter
       PORT: "3000"
       TRUST_PROXY: "true"
+    volumes:
+      - uploads:/data/uploads
 
   caddy:
     image: caddy:2
@@ -53,5 +55,6 @@ services:
 
 volumes:
   pgdata:
+  uploads:
   caddy_data:
   caddy_config:

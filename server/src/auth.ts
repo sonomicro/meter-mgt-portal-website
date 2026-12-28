@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import type postgres from 'postgres';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
@@ -75,8 +76,8 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
 /** Throws 403 unless the session may act on the device (admin, or the device's tenant). */
 export async function assertDeviceAccess(session: Session, deviceId: string): Promise<void> {
   if (session.role === 'admin') return;
-  const [device] = await sql`select tenant_id from devices where id = ${deviceId}`;
-  if (!device || device.tenant_id !== session.rid) {
+  const [device] = await sql`select tenant_id, deleted_at from devices where id = ${deviceId}`;
+  if (!device || device.deleted_at || device.tenant_id !== session.rid) {
     throw new HTTPException(403, { message: 'No access to this device' });
   }
 }
@@ -189,6 +190,9 @@ export async function login(email: string, password: string, role?: Role): Promi
   if (!record) {
     throw new LoginError(role ? `${role === 'admin' ? 'Admin' : 'Tenant'} account not found or access denied` : 'Account not found');
   }
+  if (record.role === 'tenant' && record.row.status === 'inactive') {
+    throw new LoginError('This account has been deactivated');
+  }
 
   await sql`update auth.users set last_sign_in_at = now() where id = ${userId}`;
   if (record.role === 'admin') {
@@ -203,9 +207,32 @@ export async function login(email: string, password: string, role?: Role): Promi
   };
 }
 
+/** The signed-in user, or null if the account is gone or (for a tenant) deactivated. */
 export async function currentUser(session: Session): Promise<PublicUser | null> {
   const record = await findRoleRecord(session.sub, session.role);
-  return record ? toPublicUser(record.role, record.row) : null;
+  if (!record || (record.role === 'tenant' && record.row.status === 'inactive')) return null;
+  return toPublicUser(record.role, record.row);
+}
+
+type Tx = postgres.TransactionSql<any>;
+
+/**
+ * Creates the login (auth.users row) for a new admin or tenant and returns its
+ * id. Run inside the transaction that creates the admins/tenants row.
+ */
+export async function createLogin(tx: Tx, email: string, password: string, meta: { name: string; role: Role }): Promise<string> {
+  const [taken] = await tx`select 1 from auth.users where lower(email) = lower(${email})`;
+  if (taken) {
+    throw new HTTPException(409, { message: 'An account with this email already exists' });
+  }
+  const [user] = await tx`
+    insert into auth.users (instance_id, aud, role, email, encrypted_password, email_confirmed_at,
+                            raw_app_meta_data, raw_user_meta_data)
+    values ('00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${email},
+            ${await hashPassword(password)}, now(),
+            ${tx.json({ provider: 'email', providers: ['email'] })}, ${tx.json(meta)})
+    returning id`;
+  return user.id as string;
 }
 
 /** Changes a user's password. Returns false if currentPassword is given and wrong. */

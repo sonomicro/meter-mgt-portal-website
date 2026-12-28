@@ -229,3 +229,94 @@ export async function fleetSync(action: 'status' | 'sync') {
     lastSync: new Date().toISOString(),
   };
 }
+
+// --- Assigning devices to tenants --------------------------------------------
+// Port of the browser-side DeviceFleetAssignmentService: a device belongs to
+// exactly one Notehub fleet, its tenant's, or "Unassigned" without a tenant.
+
+interface Fleet {
+  uid: string;
+  label: string;
+}
+
+async function fleetByLabel(label: string): Promise<string> {
+  const { fleets = [] } = await notehubJson<{ fleets?: Fleet[] }>(projectPath('/fleets'));
+  const existing = fleets.find((f) => f.label === label);
+  if (existing) return existing.uid;
+  const created = await notehubJson<Fleet>(projectPath('/fleets'), { method: 'POST', body: { label } });
+  return created.uid;
+}
+
+/** The tenant's fleet: stored on the tenant, else found by company name or created, then stored. */
+async function tenantFleet(tenantId: string): Promise<string> {
+  const [tenant] = await sql`select company, notehub_fleet_uid from tenants where id = ${tenantId}`;
+  if (!tenant) notFound('Tenant');
+  if (tenant.notehub_fleet_uid) return tenant.notehub_fleet_uid;
+  const uid = await fleetByLabel(tenant.company);
+  await sql`update tenants set notehub_fleet_uid = ${uid} where id = ${tenantId}`;
+  return uid;
+}
+
+/** Moves a Notehub device out of all its fleets and into `fleetUid`. */
+async function moveToFleet(notehubDeviceUid: string, fleetUid: string): Promise<void> {
+  const devicePath = projectPath(`/devices/${encodeURIComponent(notehubDeviceUid)}`);
+  const device = await notehubJson<{ fleet_uids?: string[] }>(devicePath);
+  const current = (device.fleet_uids ?? []).filter((uid) => uid !== fleetUid);
+  if (current.length > 0) {
+    await notehubJson(`${devicePath}/fleets`, { method: 'DELETE', body: { fleet_uids: current } });
+  }
+  if (!(device.fleet_uids ?? []).includes(fleetUid)) {
+    await notehubJson(`${devicePath}/fleets`, { method: 'PUT', body: { fleet_uids: [fleetUid] } });
+  }
+}
+
+export interface AssignResult {
+  deviceId: string;
+  success: boolean;
+  error?: string;
+}
+
+/**
+ * Sets the devices' tenant (null: unassign) and moves each into the matching
+ * Notehub fleet. The database change always happens; a Notehub failure is
+ * reported per device, as before.
+ */
+export async function assignDevices(deviceIds: string[], tenantId: string | null, useNotehub: boolean): Promise<AssignResult[]> {
+  let fleetUid: string | null = null;
+  let fleetError: string | undefined;
+  if (useNotehub) {
+    try {
+      fleetUid = tenantId ? await tenantFleet(tenantId) : await fleetByLabel('Unassigned');
+    } catch (error) {
+      fleetError = error instanceof Error ? error.message : String(error);
+      console.error('assign: preparing the Notehub fleet failed:', error);
+    }
+  }
+
+  const results: AssignResult[] = [];
+  for (const deviceId of deviceIds) {
+    // Assigning a deleted device puts it back into use.
+    const [device] = await sql`
+      update devices set tenant_id = ${tenantId}, deleted_at = null, deleted_by = null
+      where id = ${deviceId} returning notehub_device_uid`;
+    if (!device) {
+      results.push({ deviceId, success: false, error: 'Device not found' });
+      continue;
+    }
+    if (!useNotehub || !device.notehub_device_uid) {
+      results.push({ deviceId, success: true });
+      continue;
+    }
+    if (!fleetUid) {
+      results.push({ deviceId, success: false, error: `Saved, but Notehub fleet unavailable: ${fleetError}` });
+      continue;
+    }
+    try {
+      await moveToFleet(device.notehub_device_uid, fleetUid);
+      results.push({ deviceId, success: true });
+    } catch (error) {
+      results.push({ deviceId, success: false, error: `Saved, but Notehub move failed: ${error instanceof Error ? error.message : error}` });
+    }
+  }
+  return results;
+}

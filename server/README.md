@@ -7,14 +7,16 @@ PostgreSQL via [postgres.js](https://github.com/porsager/postgres). Deployment:
 ```
 src/
   index.ts          starts the server
-  app.ts            routes, CSRF check, error handling
-  auth.ts           login, sessions (HttpOnly cookie), access checks
+  app.ts            routes, CSRF check, error handling, /uploads
+  auth.ts           login, sessions (HttpOnly cookie), logins for new users
+  access.ts         access rules for the data API (tenant scoping, field lists)
   notehub.ts        Notehub API client (OAuth or token, retries)
   sync.ts           tenant fleets, device fleets, device commands, fleet check
   usage.ts          daily data-usage counters
   webhook/          Notehub event processing (port of notehub-webhook)
-  routes/           HTTP endpoints
+  routes/           HTTP endpoints (tenants, devices, data: alerts, groups, leak settings, usage)
   migrate.ts        applies db/migrations/
+  cli/              create-admin, import-logos
 db/
   00-supabase-compat.sql   auth.uid(), auth.users, roles: lets the Supabase schema load as is
   dev/                     local-only stand-ins for tables missing from supabase/migrations
@@ -34,7 +36,11 @@ docker run --rm --network host -v "$PWD/..":/work -w /work postgres:17 \
 cp .env.example .env     # set SESSION_SECRET; Notehub values optional
 npm install
 npm run dev              # http://localhost:3000/api/health
-npm test
+npm run create-admin -- you@example.com "Your Name"   # prints a password
+npm test                 # unit tests
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/meter npm test
+                         # also the API tests: every access rule, against that
+                         # database (they add data: use a development database)
 ```
 
 `dev-db.sh` prints some errors from `supabase/migrations/`: that history does

@@ -34,6 +34,9 @@ export const config = {
     .map((o) => o.trim())
     .filter(Boolean),
 
+  // Where uploaded files (tenant logos) are stored; served at /uploads/.
+  uploadDir: process.env.UPLOAD_DIR ?? './uploads',
+
   notehub: {
     baseUrl: process.env.NOTEHUB_BASE_URL ?? 'https://api.notefile.net',
     projectUid: optional('NOTEHUB_PROJECT_UID'),

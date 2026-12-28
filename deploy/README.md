@@ -119,11 +119,21 @@ The script copies the users (with their password hashes, so everyone keeps
 their password), the whole `public` schema with its data, and finishes by
 comparing row counts table by table. It stops with an error if any differ.
 
-Then start everything:
+Then start everything, apply the schema changes made since Supabase, and copy
+the tenant logos out of Supabase Storage:
 
 ```sh
 docker compose up -d --build
 curl https://<DOMAIN>/api/health      # {"ok":true}
+docker compose run --rm api node dist/migrate.js
+docker compose run --rm api node dist/cli/import-logos.js
+```
+
+The users keep their passwords. If no admin can log in, make one (the
+password is printed once; or set it with `-e ADMIN_PASSWORD=...`):
+
+```sh
+docker compose run --rm api node dist/cli/create-admin.js you@example.com "Your Name"
 ```
 
 ## 3. Run in parallel with Supabase
@@ -140,8 +150,26 @@ new backend on real traffic, send Notehub events to both:
    `device_data` rows in both databases.
 
 At the switch-over (with the frontend phase), run the import once more into a
-fresh database so the new one starts from Supabase's final state, then remove
-the Supabase route.
+fresh database so the new one starts from Supabase's final state, followed by
+`migrate.js` and `import-logos.js`, then remove the Supabase route.
+
+### The NFC page and the old Netlify address
+
+Meters write `sonomicro-management.netlify.app/s?...` into their NFC tag
+(firmware: `sono_app/services/nfc/nfc_data_serializer.c`), so phones keep
+opening that address after the move. **Do not delete the Netlify site.**
+Replace its contents with a `_redirects` file that forwards to the new domain
+(Netlify keeps the query string, which carries the snapshot):
+
+```
+/s   https://<DOMAIN>/s   302
+/*   https://<DOMAIN>/:splat   302
+```
+
+The `/s` page needs no login, and its tap counter (`POST /api/public/nfc-tap`)
+none either. Later, point the firmware at the new domain (ideally as a
+setting); a meter rewrites its tag on every tap, so updated meters switch at
+once. Use the final domain, never a test one such as sslip.io.
 
 ## 4. Backups
 
@@ -163,7 +191,36 @@ cd deploy && docker compose up -d --build
 docker compose run --rm api node dist/migrate.js   # applies new files in server/db/migrations/
 ```
 
-## API endpoints (replacing the Supabase edge functions)
+## API endpoints
+
+Everything but the webhook and `/api/public/*` needs the session cookie.
+Tenants are always limited to their own tenant, its devices and their data,
+whatever ids or filters they send; admins reach everything.
+
+### Data (replacing the frontend's direct Supabase queries)
+
+| Endpoint | Who |
+|---|---|
+| `GET /api/tenants` (with `devices_count`, `total_usage`, `active_alerts`), `GET /api/tenants/:id` | admin; tenant: itself |
+| `POST /api/tenants` `{name, email, company, password, phone?, address?, plan?}`: login, tenant and Notehub fleet | admin |
+| `PATCH /api/tenants/:id` (admin may also send `status`, `plan`, `email`, `password`) | admin; tenant: own name, company, phone, address |
+| `DELETE /api/tenants/:id` (its devices stay, unassigned) | admin |
+| `PUT /api/tenants/:id/logo` (multipart, field `file`, PNG/JPEG/WebP/GIF, max 2 MB), `DELETE` | admin; tenant: own |
+| `GET /api/devices[?tenant_id=][&deleted=only\|include]`, `GET /api/devices/:id` (with computed status) | admin; tenant: own, never deleted ones |
+| `POST /api/devices`, `PATCH /api/devices/:id` | admin; tenant: own devices, not `tenant_id` |
+| `DELETE /api/devices/:id`: marks it deleted (hidden from the tenant, no alerts; Notehub untouched, readings still stored) | admin; tenant: own |
+| `POST /api/devices/:id/restore`; `DELETE /api/devices/:id?permanent=true`: removes it, its history and its Notehub device | admin |
+| `POST /api/devices/assign` `{device_ids, tenant_id \| null}`: also moves the Notehub fleet | admin |
+| `GET /api/readings?from=&to=[&device_id=\|&tenant_id=]` | admin; tenant: own |
+| `GET /api/devices/:id/env?from=&to=`, `GET /api/devices/:id/quality?from=&to=` | admin; tenant: own |
+| `GET /api/alerts[?tenant_id=]`, `POST /api/alerts/:id/resolve`, `DELETE /api/alerts/:id` | admin; tenant: own |
+| `GET\|POST /api/fleet-groups`, `PATCH\|DELETE /api/fleet-groups/:id` | admin; tenant: own |
+| `GET /api/leak-settings?tenant_id=&device_id=`, `PUT /api/leak-settings` `{device_id \| null, ...}` | admin; tenant: own |
+| `GET /api/usage/devices\|webhooks\|proxy?from=&to=` | admin |
+| `GET\|POST /api/admin/admins` | admin |
+| `/uploads/tenant-logos/...` (the logo files) | anyone |
+
+### Replacing the Supabase edge functions and Auth
 
 | Supabase function       | New endpoint                                   | Who            |
 |-------------------------|------------------------------------------------|----------------|

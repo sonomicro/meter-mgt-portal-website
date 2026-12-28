@@ -51,7 +51,12 @@ notehubRoutes.post('/devices/:id/commands', requireUser, async (c) => {
     throw new HTTPException(403, { message: 'Admins only' });
   }
   await assertDeviceAccess(session, deviceId);
-  return c.json(await runDeviceCommand(deviceId, command_type, payload));
+  const result = await runDeviceCommand(deviceId, command_type, payload);
+  // Shown in the device list until the device reports its new version.
+  if (command_type === 'firmware_update' && typeof payload?.firmware_version === 'string') {
+    await sql`update devices set firmware_version = ${`${payload.firmware_version} (updating...)`} where id = ${deviceId}`;
+  }
+  return c.json(result);
 });
 
 // was: admin-sync-devices
