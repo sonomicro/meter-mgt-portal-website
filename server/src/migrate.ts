@@ -9,7 +9,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sql } from './db.js';
+import { notices, sql } from './db.js';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'db', 'migrations');
 
@@ -18,6 +18,9 @@ await sql`
     name text primary key,
     applied_at timestamptz not null default now()
   )`;
+
+// Print what migrations report with RAISE NOTICE.
+notices.handler = (notice) => console.log(`  ${notice.message}`);
 
 const applied = new Set((await sql`select name from schema_migrations`).map((r) => r.name as string));
 const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
