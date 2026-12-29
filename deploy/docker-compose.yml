@@ -51,9 +51,20 @@ services:
       - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      # Without a website, a name nobody reaches (see the Caddyfile).
+      WEBSITE_DOMAIN: ${WEBSITE_DOMAIN:-http://website.localhost}
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      - default
+      - web
+
+# Shared with the company website's own compose project, whose container
+# Caddy forwards the website's domain to (deploy/README.md).
+networks:
+  web:
+    name: sonomicro-web
 
 volumes:
   pgdata:

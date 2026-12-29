@@ -37,6 +37,31 @@ export const config = {
   // Where uploaded files (tenant logos) are stored; served at /uploads/.
   uploadDir: process.env.UPLOAD_DIR ?? './uploads',
 
+  // The company website (deploy/README.md, "The company website"), when this
+  // server also hosts it: its origin, e.g. https://www.sonomicro.com, is where
+  // contact-form replies redirect and the only page the CMS login talks to.
+  websiteOrigin: optional('WEBSITE_ORIGIN')?.replace(/\/+$/, ''),
+
+  // The website's contact form is sent as email through this SMTP server
+  // (e.g. Google Workspace: smtp.gmail.com, 465, an account and its app
+  // password) to CONTACT_TO.
+  contact: {
+    to: optional('CONTACT_TO'),
+    from: optional('CONTACT_FROM') ?? optional('SMTP_USER'),
+    smtpHost: optional('SMTP_HOST'),
+    smtpPort: Number(process.env.SMTP_PORT ?? 465),
+    smtpUser: optional('SMTP_USER'),
+    smtpPassword: optional('SMTP_PASSWORD'),
+  },
+
+  // GitHub OAuth app for the website's CMS (Decap) to sign editors in.
+  github: {
+    clientId: optional('GITHUB_CLIENT_ID'),
+    clientSecret: optional('GITHUB_CLIENT_SECRET'),
+    // Only changed by tests.
+    oauthUrl: process.env.GITHUB_OAUTH_URL ?? 'https://github.com',
+  },
+
   notehub: {
     baseUrl: process.env.NOTEHUB_BASE_URL ?? 'https://api.notefile.net',
     projectUid: optional('NOTEHUB_PROJECT_UID'),

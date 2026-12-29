@@ -303,6 +303,100 @@ without it the containers keep the old code (`docker compose run` never
 builds). The `Caddyfile` is built into the Caddy image too, so a change to it
 also needs `--build`.
 
+## 6. The company website
+
+The company website (repository `sonomicro/website`) runs on this server too,
+in its own container from its own compose project in `/opt/sonomicro-website`.
+This stack's Caddy serves both, by name: `DOMAIN` (the portal) and
+`WEBSITE_DOMAIN` (the website, forwarded to the `website` container over the
+`sonomicro-web` network that this stack creates). On the website's address
+Caddy also maps `/api/*` to the API's `/api/website/*`: the contact form
+(`/api/contact`, sent as email) and the CMS's GitHub sign-in (`/api/cms/*`).
+Nothing else of the API is reachable there. Without `WEBSITE_DOMAIN`, the
+portal runs as before.
+
+### Accounts to set up first
+
+- **Email (Google Workspace):** pick the account that sends the form, e.g.
+  `contact@sonomicro.com`. With 2-Step Verification on, create an app password
+  at myaccount.google.com/apppasswords. Then `SMTP_HOST=smtp.gmail.com`,
+  `SMTP_PORT=465`, `SMTP_USER` and `CONTACT_FROM` that address,
+  `SMTP_PASSWORD` the app password (no spaces), `CONTACT_TO` who receives
+  the messages.
+- **GitHub OAuth app** for the CMS (GitHub > the sonomicro organization >
+  Settings > Developer settings > OAuth Apps > New): homepage
+  `https://www.sonomicro.com`, callback URL `<WEBSITE_ORIGIN>/api/cms/callback`
+  (while testing: `https://website.85-159-209-33.sslip.io/api/cms/callback`;
+  change it at the switch). `GITHUB_CLIENT_ID`, and a new client secret as
+  `GITHUB_CLIENT_SECRET`.
+
+### Install and test on a test address
+
+`website.85-159-209-33.sslip.io` already points at the server. In `.env`:
+
+```
+WEBSITE_DOMAIN=website.85-159-209-33.sslip.io
+WEBSITE_ORIGIN=https://website.85-159-209-33.sslip.io
+SMTP_HOST=smtp.gmail.com
+...                                   # the rest, as above
+```
+
+```sh
+cd /opt/meter-portal && git pull && cd deploy && docker compose up -d --build
+
+# A private repository needs its own read-only deploy key (GitHub allows a
+# key on one repository only): add the .pub as a deploy key of sonomicro/website.
+ssh-keygen -t ed25519 -f ~/.ssh/website_deploy -N "" -C "linode website"
+cat >> ~/.ssh/config <<'CONF'
+Host github-website
+  HostName github.com
+  IdentityFile ~/.ssh/website_deploy
+CONF
+git clone git@github-website:sonomicro/website.git /opt/sonomicro-website
+cd /opt/sonomicro-website
+git checkout linode-hosting           # until it is merged; then main
+./deploy.sh
+```
+
+Check `https://website.85-159-209-33.sslip.io`: a few pages, an old address
+(`/FAQ` goes to `/faq/`), the contact form (the email arrives; replying
+answers the sender) and `/admin/` (Login with GitHub).
+
+### Deploys from GitHub
+
+`.github/workflows/deploy.yml` in the website repository runs `deploy.sh` here
+after every push to `main`, the CMS's commits included. Give it a key that can
+run nothing else:
+
+```sh
+ssh-keygen -t ed25519 -f ~/github-actions-key -N "" -C "github actions website deploy"
+echo "restrict,command=\"/opt/sonomicro-website/deploy.sh\" $(cat ~/github-actions-key.pub)" >> ~/.ssh/authorized_keys
+cat ~/github-actions-key              # -> secret DEPLOY_SSH_KEY, then: rm ~/github-actions-key*
+```
+
+In the website repository > Settings > Secrets and variables > Actions, add
+`DEPLOY_SSH_KEY`, `DEPLOY_HOST` (`85.159.209.33`) and `DEPLOY_KNOWN_HOSTS`
+(the output of `ssh-keyscan 85.159.209.33`, run on your own computer). Test
+with Actions > Deploy > Run workflow.
+
+### Switch the domain
+
+1. A day before, lower the TTL of the `sonomicro.com` records in Squarespace
+   (e.g. 5 minutes), so the switch takes effect quickly.
+2. Merge `linode-hosting` into `main` in the website repository, and on the
+   server `cd /opt/sonomicro-website && git checkout main && ./deploy.sh`.
+3. DNS (Squarespace > sonomicro.com > DNS): the `@` A record (now Render's
+   `216.24.57.1`) to `85.159.209.33`, and `www` (A to `85.159.209.33`, or
+   CNAME to `sonomicro.com`), replacing what points elsewhere. Leave the MX,
+   TXT and other email records alone.
+4. In `.env`: `WEBSITE_DOMAIN=www.sonomicro.com, sonomicro.com` and
+   `WEBSITE_ORIGIN=https://www.sonomicro.com`; `docker compose up -d`. Caddy
+   gets the certificates once the DNS points here (it retries by itself).
+5. Change the GitHub OAuth app's callback URL to
+   `https://www.sonomicro.com/api/cms/callback`.
+6. Turn off the old site on Render, and the website's Netlify site (export
+   any form submissions stored there first).
+
 ## Working on the frontend locally
 
 ```sh
@@ -317,7 +411,8 @@ production.
 
 ## API endpoints
 
-Everything but the webhook and `/api/public/*` needs the session cookie.
+Everything but the webhook, `/api/public/*` and `/api/website/*` (the company
+website's contact form and CMS sign-in, section 6) needs the session cookie.
 Tenants are always limited to their own tenant, its devices and their data,
 whatever ids or filters they send; admins reach everything.
 

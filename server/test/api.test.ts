@@ -52,6 +52,10 @@ describe('data API', { skip: !dbUrl && 'TEST_DATABASE_URL not set' }, () => {
     process.env.SESSION_SECRET ??= 'test-secret-test-secret-test-secret-123';
     process.env.UPLOAD_DIR = await mkdtemp(join(tmpdir(), 'mgm-uploads-'));
     process.env.NOTEHUB_WEBHOOK_SECRET = 'test-webhook-secret';
+    process.env.WEBSITE_ORIGIN = 'https://www.example.com';
+    process.env.GITHUB_CLIENT_ID = 'gh-client';
+    process.env.GITHUB_CLIENT_SECRET = 'gh-secret';
+    delete process.env.SMTP_HOST;
     for (const key of ['NOTEHUB_PROJECT_UID', 'NOTEHUB_AUTH_TOKEN', 'NOTEHUB_CLIENT_ID', 'NOTEHUB_CLIENT_SECRET']) {
       delete process.env[key];
     }
@@ -357,6 +361,48 @@ describe('data API', { skip: !dbUrl && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal(await groupOf(ids.dev_b), ids.group_b, 'a group of the new tenant is kept');
     assert.deepEqual(await settingsOf(ids.dev_b), []);
     assert.equal((await call('b', 'GET', '/api/devices')).json.some((d: any) => d.id === ids.dev_b), true);
+  });
+
+  test('website contact form: only from the website, honeypot, errors', async () => {
+    const post = (origin: string | null, fields: Record<string, string>) => app.request('http://localhost/api/website/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...(origin && { Origin: origin }) },
+      body: new URLSearchParams(fields).toString(),
+    });
+    const valid = { name: 'A', email: 'a@example.org', message: 'Hi', language: 'en' };
+    assert.equal((await post(null, valid)).status, 403);
+    assert.equal((await post('https://evil.example', valid)).status, 403);
+    const bot = await post('https://www.example.com', { ...valid, 'bot-field': 'spam' });
+    assert.equal(bot.status, 303);
+    assert.equal(bot.headers.get('location'), '/en/thanks/');
+    const badEmail = await post('https://www.example.com', { ...valid, email: 'nope', language: 'is' });
+    assert.equal(badEmail.headers.get('location'), '/contact/?error=1');
+    // No SMTP server configured in tests: the form reports the failure.
+    const noMail = await post('https://www.example.com', valid);
+    assert.equal(noMail.headers.get('location'), '/en/contact/?error=1');
+  });
+
+  test('website CMS sign-in: GitHub redirect, state check, popup headers', async () => {
+    const start = await app.request('http://localhost/api/website/cms/auth?provider=github&scope=repo');
+    assert.equal(start.status, 302);
+    const location = new URL(start.headers.get('location')!);
+    assert.equal(location.origin + location.pathname, 'https://github.com/login/oauth/authorize');
+    assert.equal(location.searchParams.get('client_id'), 'gh-client');
+    assert.equal(location.searchParams.get('redirect_uri'), 'https://www.example.com/api/cms/callback');
+    const state = location.searchParams.get('state')!;
+    assert.match(start.headers.get('set-cookie')!, new RegExp(`cms_oauth_state=${state};.*Path=/api/cms`));
+
+    // A callback that this browser did not start is refused, without asking GitHub.
+    const forged = await app.request(`http://localhost/api/website/cms/callback?code=x&state=${state}`);
+    assert.equal(forged.status, 200);
+    assert.equal(forged.headers.get('cross-origin-opener-policy'), 'unsafe-none');
+    const html = await forged.text();
+    assert.match(html, /authorization:github:error:/);
+    assert.match(html, /"https:\/\/www.example.com"/, 'messages only go to the website');
+
+    // The rest of the API keeps its stricter headers and session checks.
+    const other = await app.request('http://localhost/api/health');
+    assert.equal(other.headers.get('cross-origin-opener-policy'), 'same-origin');
   });
 
   test('admins can add admins', async () => {

@@ -16,11 +16,15 @@ import { adminRoutes, notehubRoutes } from './routes/notehub.js';
 import { publicRoutes } from './routes/public.js';
 import { tenantRoutes } from './routes/tenants.js';
 import { webhookRoutes } from './routes/webhook.js';
+import { websiteRoutes } from './routes/website.js';
 
 export const app = new Hono();
 
 app.use('*', logger());
-app.use('*', secureHeaders());
+// The CMS sign-in popup must keep window.opener: no Cross-Origin-Opener-Policy.
+const headers = secureHeaders();
+const popupHeaders = secureHeaders({ crossOriginOpenerPolicy: false });
+app.use('*', (c, next) => (c.req.path.startsWith('/api/website/cms/') ? popupHeaders : headers)(c, next));
 
 // Requests signed in with the session cookie must come from the portal
 // itself (or ALLOWED_ORIGINS). Compared by host: behind Caddy this server
@@ -35,10 +39,12 @@ const sameSite = csrf({
     }
   },
 });
-// Every route signed in with the cookie; not Notehub's webhook (secret) or
-// the public NFC page's tap (no session to protect).
+// Every route signed in with the cookie; not Notehub's webhook (secret), the
+// public NFC page's tap or the company website's routes (no session to
+// protect; the contact form checks its Origin itself).
+const noSession = ['/api/webhooks/', '/api/public/', '/api/website/'];
 app.use('/api/*', async (c, next) => {
-  if (c.req.path.startsWith('/api/webhooks/') || c.req.path.startsWith('/api/public/')) return next();
+  if (noSession.some((prefix) => c.req.path.startsWith(prefix))) return next();
   return sameSite(c, next);
 });
 
@@ -60,6 +66,7 @@ app.route('/api/leak-settings', leakSettingRoutes);
 app.route('/api/usage', usageRoutes);
 app.route('/api/public', publicRoutes);
 app.route('/api/webhooks', webhookRoutes);
+app.route('/api/website', websiteRoutes);
 
 // Uploaded files (tenant logos). Public, like the Supabase Storage bucket
 // they replace: the page header shows the logo.

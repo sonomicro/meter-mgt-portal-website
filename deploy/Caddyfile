@@ -34,3 +34,26 @@
 		file_server
 	}
 }
+
+# The company website, when this server hosts it too (deploy/README.md, "The
+# company website"): its own container from its own repository, on the shared
+# "sonomicro-web" network. Without WEBSITE_DOMAIN (docker-compose.yml) it only
+# answers http://website.localhost, inside the container.
+{$WEBSITE_DOMAIN} {
+	encode zstd gzip
+
+	# sonomicro.com -> www.sonomicro.com, the address the site uses.
+	@bare host sonomicro.com
+	redir @bare https://www.sonomicro.com{uri} permanent
+
+	# The website's /api/contact and /api/cms/* are the API's /api/website/*;
+	# nothing else of the API is reachable on the website's address.
+	handle_path /api/* {
+		rewrite * /api/website{path}
+		reverse_proxy api:3000
+	}
+
+	handle {
+		reverse_proxy website:80
+	}
+}
