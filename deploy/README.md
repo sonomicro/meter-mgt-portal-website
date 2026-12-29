@@ -218,13 +218,11 @@ well (after a week or so): `docker compose exec db dropdb -U meter meter_old`.
 Meters write `sonomicro-management.netlify.app/s?...` into their NFC tag
 (firmware: `sono_app/services/nfc/nfc_data_serializer.c`), so phones keep
 opening that address after the move. **Do not delete the Netlify site.**
-Replace its contents with a `_redirects` file that forwards to the new domain
-(Netlify keeps the query string, which carries the snapshot):
-
-```
-/s   https://<DOMAIN>/s   302
-/*   https://<DOMAIN>/:splat   302
-```
+`netlify.toml` at the repository root makes the Netlify site publish only
+`deploy/netlify-redirect/_redirects`, which forwards every address to the new
+domain (Netlify passes the query string on, which carries the snapshot). It
+takes effect when Netlify next deploys the branch it builds from (usually
+`main`). If the domain changes, change it in that file.
 
 The `/s` page needs no login, and its tap counter (`POST /api/public/nfc-tap`)
 none either. Later, point the firmware at the new domain (ideally as a

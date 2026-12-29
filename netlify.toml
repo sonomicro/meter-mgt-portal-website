@@ -1,0 +1,7 @@
+# The Netlify site no longer runs the portal: it only redirects the old
+# address to the self-hosted portal (deploy/netlify-redirect/_redirects).
+# These settings override the build settings in the Netlify dashboard.
+[build]
+  base = "deploy/netlify-redirect"
+  publish = "."
+  command = "echo 'Redirect only: the portal runs on the Linode'"
