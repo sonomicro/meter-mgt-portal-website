@@ -233,15 +233,64 @@ once. Use the final domain, never a test one such as sslip.io.
 
 ## 4. Backups
 
-Linode Backups snapshots the whole disk. Also keep database dumps you can
-restore on their own. As root, `crontab -e`:
+`deploy/backup.sh` writes a dump of the database (`meter-<date>.dump`) and a
+tar of the uploaded logos (`uploads-<date>.tar.gz`) to
+`/var/backups/meter-portal`, checks that the dump can be read, and deletes
+files older than 14 days. It logs one line per run.
+
+**Set it up** (as root on the server):
+
+```sh
+/opt/meter-portal/deploy/backup.sh          # a first run by hand: "backup ok: ..."
+ls -lh /var/backups/meter-portal
+crontab -e
+```
+
+and add (every night at 03:15, server time):
 
 ```
-0 3 * * * cd /opt/meter-portal/deploy && docker compose exec -T db pg_dump -U meter -Fc meter > /var/backups/meter-$(date +\%F).dump && find /var/backups -name 'meter-*.dump' -mtime +14 -delete
+15 3 * * * /opt/meter-portal/deploy/backup.sh >> /var/log/meter-backup.log 2>&1
 ```
 
-Restore test (do it once): `docker compose exec -T db pg_restore -U meter -d <empty db> < /var/backups/meter-<date>.dump`.
-Copy the dumps off the server too (e.g. Linode Object Storage with `rclone`).
+Check it the next morning: `tail /var/log/meter-backup.log`.
+
+**Optional settings** in `deploy/.env`:
+
+- `BACKUP_DIR`, `BACKUP_KEEP_DAYS`: where the files go (default
+  `/var/backups/meter-portal`) and for how many days they are kept (default 14).
+- `BACKUP_PING_URL`: a check URL from [healthchecks.io](https://healthchecks.io)
+  (free). The script calls it after each backup, and `<url>/fail` when one
+  fails; healthchecks.io emails you when a backup fails or does not run at all.
+- `BACKUP_RCLONE_REMOTE`: also copy the files off the server, e.g. to a Linode
+  Object Storage bucket: install rclone (`apt install rclone`), set up the
+  bucket as a remote with `rclone config`, then set e.g.
+  `BACKUP_RCLONE_REMOTE=linode:meter-backups`. Copies there are deleted after
+  the same number of days.
+
+The dumps only protect against mistakes and a broken database while the
+server itself is fine. To survive losing the server, also turn on **Linode
+Backups** (Linode > the server > Backups: daily snapshots of the whole disk,
+dumps included), or use `BACKUP_RCLONE_REMOTE`.
+
+**Restore.** Check the backups once by restoring one into a spare database:
+
+```sh
+cd /opt/meter-portal/deploy
+docker compose exec db createdb -U meter restore_test
+docker compose exec -T db pg_restore -U meter -d restore_test --no-owner \
+  < /var/backups/meter-portal/meter-<date>.dump
+docker compose exec db psql -U meter -d restore_test -c 'select count(*) from device_data'
+docker compose exec db dropdb -U meter restore_test
+```
+
+To restore it for real, restore into `meter_restored` the same way, then stop
+the API and swap the databases as in "Re-import at switch-over" (rename `meter`
+to `meter_broken` and `meter_restored` to `meter`). Readings that arrived after
+the dump are lost, unless they are still in `meter_broken`. The logos:
+
+```sh
+docker compose exec -T api tar -C /data -xzf - < /var/backups/meter-portal/uploads-<date>.tar.gz
+```
 
 ## 5. Updates and schema changes
 
