@@ -162,13 +162,56 @@ real traffic, send Notehub events to both:
 
 1. Point the final domain (e.g. `portal.sonomicro.com`) at the Linode and set
    `DOMAIN` in `.env` to it; `docker compose up -d` gets its certificate.
-2. Run the import once more into a fresh database so the new one starts from
-   Supabase's final state, followed by `migrate.js` and `import-logos.js`.
-3. Remove the Supabase route in Notehub; keep the one to `<DOMAIN>`.
+2. Turn off the Supabase route in Notehub; keep the one to `<DOMAIN>`.
+3. Import Supabase's final state, keeping what only this server has (below).
 4. Turn the Netlify site into the redirect below.
 5. Rotate the secrets that were ever shared or committed (Supabase keys,
    the old Notehub client secret, the database password), then pause or
    delete the Supabase project once nothing uses it.
+
+### Re-import at switch-over
+
+Turn off the Supabase route in Notehub first, so Supabase stops changing.
+The import goes into a second database, `meter_new`, while the portal keeps
+running; then, with the API stopped for a minute, `carry-over-from-old.sql`
+copies in what only this server received (readings since the Supabase route
+was turned off, the negative flow rates Supabase rejected, auto-registered
+devices, alerts, NFC taps, newer device status), and the two are swapped.
+Supabase wins for everything people edit: changes made only in the new
+portal (including admins made with `create-admin`) are not kept. Notehub
+retries the events it sends while the API is stopped.
+
+```sh
+cd /opt/meter-portal && git pull && cd deploy && docker compose up -d --build
+PW=$(grep ^POSTGRES_PASSWORD .env | cut -d= -f2)
+
+# 1. A backup of the current database
+docker compose exec -T db pg_dump -U meter -Fc meter > ~/meter-before-reimport.dump
+
+# 2. Import Supabase into meter_new (in the password, write % as %25 and @ as %40)
+docker compose exec db createdb -U meter meter_new
+export SOURCE_DB_URL='postgresql://postgres.<ref>:<password>@<host>:5432/postgres'
+export TARGET_DB_URL="postgres://meter:$PW@127.0.0.1:5432/meter_new"
+docker run --rm --network host -e SOURCE_DB_URL -e TARGET_DB_URL \
+  -v /opt/meter-portal:/work -w /work postgres:17 server/scripts/import-from-supabase.sh
+
+# 3. Schema changes and logos, on meter_new
+docker compose run --rm -e DATABASE_URL="postgres://meter:$PW@db:5432/meter_new" api node dist/migrate.js
+docker compose run --rm -e DATABASE_URL="postgres://meter:$PW@db:5432/meter_new" api node dist/cli/import-logos.js
+
+# 4. Stop the API, carry over this server's own data, swap the databases
+docker compose stop api
+docker compose exec -T db sh -c 'psql -U meter -d meter_new -v ON_ERROR_STOP=1 -v old_db=meter -v pw="$POSTGRES_PASSWORD"' \
+  < ../server/scripts/carry-over-from-old.sql
+docker compose exec db psql -U meter -d postgres \
+  -c 'ALTER DATABASE meter RENAME TO meter_old' -c 'ALTER DATABASE meter_new RENAME TO meter'
+docker compose up -d api
+curl https://<DOMAIN>/api/health
+```
+
+If something is wrong, go back: `docker compose stop api`, rename `meter`
+to `meter_new` and `meter_old` to `meter`, and start the API. Once all is
+well (after a week or so): `docker compose exec db dropdb -U meter meter_old`.
 
 ### The NFC page and the old Netlify address
 
