@@ -26,6 +26,11 @@ function getMailer(): Transporter | undefined {
     host: smtpHost,
     port: smtpPort,
     secure: smtpPort === 465,
+    // Fail within seconds, not nodemailer's two minutes, so a blocked mail
+    // port shows the form's error message instead of a hanging page.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
     ...(smtpUser && { auth: { user: smtpUser, pass: smtpPassword } }),
   });
   return mailer;
