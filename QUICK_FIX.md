@@ -128,3 +128,4 @@ If you still get errors after setting the variables:
 ## Need More Help?
 
 See the full setup guide: `NOTEHUB_SETUP_GUIDE.md`
+
