@@ -34,8 +34,8 @@ Go to https://notehub.io and log in to your account.
 3. Give it a name like "SonoMicro Platform"
 4. Select the appropriate scopes (at minimum: read devices, read events)
 5. Save and copy:
-   - **Client ID** (example: `0de98d7e-8c88-4fd2-9732-2b7b2897e93d`)
-   - **Client Secret** (example: `c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf62d8076ec76f2f75c`)
+   - **Client ID** (example: `<client-id>`)
+   - **Client Secret** (example: `<client-secret>`)
 
 ---
 
@@ -54,8 +54,8 @@ VITE_NOTEHUB_PROJECT_UID=7c135a20-7d42-4a5e-a4a6-059bb04a72c0
 
 # DO NOT include these in VITE_ variables (security risk!)
 # These are for reference only - set them in Supabase Dashboard
-NOTEHUB_CLIENT_ID=0de98d7e-8c88-4fd2-9732-2b7b2897e93d
-NOTEHUB_CLIENT_SECRET=c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf62d8076ec76f2f75c
+NOTEHUB_CLIENT_ID=<client-id>
+NOTEHUB_CLIENT_SECRET=<client-secret>
 ```
 
 **Important Security Notes:**
@@ -77,8 +77,8 @@ NOTEHUB_CLIENT_SECRET=c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf62d8076ec76
 
 | Variable Name | Value |
 |--------------|-------|
-| `NOTEHUB_CLIENT_ID` | `0de98d7e-8c88-4fd2-9732-2b7b2897e93d` |
-| `NOTEHUB_CLIENT_SECRET` | `c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf62d8076ec76f2f75c` |
+| `NOTEHUB_CLIENT_ID` | `<client-id>` |
+| `NOTEHUB_CLIENT_SECRET` | `<client-secret>` |
 
 6. Save the changes
 
@@ -220,7 +220,7 @@ chmod +x test-notehub-proxy.sh
 | Supabase URL | Browser env | `https://xrmwxqhhaeahabeppvuk.supabase.co` |
 | Supabase Anon Key | Browser env | `eyJhbGc...` |
 | Project UID | Browser env | `7c135a20-7d42-4a5e-a4a6-059bb04a72c0` |
-| Client ID | Supabase Edge Function | `0de98d7e-8c88-4fd2-9732-2b7b2897e93d` |
+| Client ID | Supabase Edge Function | `<client-id>` |
 | Client Secret | Supabase Edge Function | `c0cc558...` |
 
 ---

@@ -159,3 +159,5 @@ dist/
 # Temporary files
 tmp/
 temp/
+
+graphify-out/

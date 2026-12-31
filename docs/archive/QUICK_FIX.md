@@ -26,13 +26,13 @@ The edge function environment variables are **not set in Supabase**. The functio
    **Variable 1:**
    ```
    Name: NOTEHUB_CLIENT_ID
-   Value: 0de98d7e-8c88-4fd2-9732-2b7b2897e93d
+   Value: <removed>
    ```
 
    **Variable 2:**
    ```
    Name: NOTEHUB_CLIENT_SECRET
-   Value: c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf62d8076ec76f2f75c
+   Value: <removed>
    ```
 
 4. **Save Changes**
@@ -53,8 +53,8 @@ Supabase Dashboard
     └─ Edge Functions
         └─ notehub-proxy
             └─ Settings / Environment Variables
-                ├─ NOTEHUB_CLIENT_ID = 0de98d7e...
-                └─ NOTEHUB_CLIENT_SECRET = c0cc5586...
+                ├─ NOTEHUB_CLIENT_ID = <removed>
+                └─ NOTEHUB_CLIENT_SECRET = <removed>
 ```
 
 ---

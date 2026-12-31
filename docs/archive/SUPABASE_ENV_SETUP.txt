@@ -40,13 +40,13 @@ Click: "Add variable" or "+ New variable" or similar button
 Add VARIABLE #1:
 ┌─────────────────────────────────────────────────────────────┐
 │ Name:  NOTEHUB_CLIENT_ID                                    │
-│ Value: 0de98d7e-8c88-4fd2-9732-2b7b2897e93d                 │
+│ Value: <client-id>                 │
 └─────────────────────────────────────────────────────────────┘
 
 Add VARIABLE #2:
 ┌─────────────────────────────────────────────────────────────┐
 │ Name:  NOTEHUB_CLIENT_SECRET                                │
-│ Value: c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf...   │
+│ Value: <client-secret>   │
 │        (full value from .env file)                          │
 └─────────────────────────────────────────────────────────────┘
 

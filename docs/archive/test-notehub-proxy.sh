@@ -4,7 +4,7 @@
 # This script tests the authentication and device fetching through the proxy
 
 SUPABASE_URL="https://xrmwxqhhaeahabeppvuk.supabase.co"
-SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhybXd4cWhoYWVhaGFiZXBwdnVrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MzU3NTI2NzEsImV4cCI6MjA1MTMyODY3MX0.VQgKhJhXOLdJhJhXOLdJhJhXOLdJhJhXOLdJhJhXOLd"
+SUPABASE_ANON_KEY="<removed-key>"
 PROJECT_UID="7c135a20-7d42-4a5e-a4a6-059bb04a72c0"
 
 echo "🔧 Testing Notehub proxy via Supabase Edge Function"

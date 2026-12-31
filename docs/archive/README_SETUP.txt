@@ -20,8 +20,8 @@ THE FIX (5 minutes)
 1. Go to: https://supabase.com/dashboard/project/xrmwxqhhaeahabeppvuk
 2. Click: Edge Functions → notehub-proxy → Settings
 3. Add two environment variables:
-   • NOTEHUB_CLIENT_ID = 0de98d7e-8c88-4fd2-9732-2b7b2897e93d
-   • NOTEHUB_CLIENT_SECRET = c0cc55868e77c25488016fe224d6c6bedc1c5ccb6579faf62d8076ec76f2f75c
+   • NOTEHUB_CLIENT_ID = <client-id>
+   • NOTEHUB_CLIENT_SECRET = <client-secret>
 4. Save
 5. Wait 30 seconds
 6. Run: ./diagnose-notehub.sh
