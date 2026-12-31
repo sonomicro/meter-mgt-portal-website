@@ -1,16 +1,14 @@
 import { useEffect } from 'react';
 import { Droplets, Activity, BatteryFull, BatteryLow, AlertTriangle, Power, Gauge, LogIn } from 'lucide-react';
-import { supabase } from '../../lib/supabase';
 
 /**
  * Public, unauthenticated landing page opened by tapping a phone on a
  * meter's NFC tag. The meter rewrites the tag's URL with a fresh snapshot
  * on every tap (see sono_board's nfc_controller.c), so everything shown
  * here comes straight from the query string — no login, no backend call
- * needed to render it. It does fire a background call to the
- * `record-nfc-tap` edge function so the tap shows up in the backend, using
- * the anon key (never the service-role key) since the tapper isn't logged
- * in — the function itself holds the service role server-side.
+ * needed to render it. It does fire a background call to the public
+ * POST /api/public/nfc-tap (no session needed, rate limited) so the tap
+ * shows up in the backend.
  *
  * Query keys (kept short to fit the NFC tag's ~100-byte URI budget):
  *   t = capture time in seconds — real epoch time once the meter's Notecard
@@ -105,19 +103,19 @@ function recordTap(): void {
       : undefined;
 
   // Analytics only — never let a failure here affect the snapshot view.
-  supabase.functions
-    .invoke('record-nfc-tap', {
-      body: {
-        device_hash: deviceHash,
-        flow_value: data.flowRateLpm,
-        flow_unit: 'L/min',
-        measurement_timestamp: measurementTimestamp,
-        user_agent: navigator.userAgent,
-      },
-    })
-    .catch((err) => {
-      console.warn('nfc tap recording failed', err);
-    });
+  fetch('/api/public/nfc-tap', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      device_hash: deviceHash,
+      flow_value: data.flowRateLpm,
+      flow_unit: 'L/min',
+      measurement_timestamp: measurementTimestamp,
+      user_agent: navigator.userAgent,
+    }),
+  }).catch((err) => {
+    console.warn('nfc tap recording failed', err);
+  });
 }
 
 function batteryTone(pct: number): { bg: string; text: string } {

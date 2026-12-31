@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Plus, Settings, Wifi, WifiOff, Battery, MapPin, AlertTriangle, Activity, Database as DatabaseIcon, Globe, CreditCard as Edit, Trash2, UserPlus, Eye } from 'lucide-react';
+import { Search, Plus, Settings, Wifi, WifiOff, Battery, MapPin, AlertTriangle, Activity, Database as DatabaseIcon, Globe, CreditCard as Edit, Trash2, UserPlus, Eye, RotateCcw } from 'lucide-react';
 import { EnvironmentCell } from '../Shared/DeviceTelemetry';
-import { DeviceService, TenantService } from '../../services/database';
+import { DeviceService, LeakSettingsService, TenantService, type ApiDevice } from '../../services/database';
 import { DeviceFleetAssignmentService } from '../../services/deviceFleetAssignment';
-import { supabaseServiceRole } from '../../lib/supabase';
-import type { Database } from '../../lib/supabase';
+import type { Database } from '../../lib/dbTypes';
 import { batteryLabel, batteryReading } from '../../lib/battery';
 
-type Device = Database['public']['Tables']['devices']['Row'];
+// Includes devices a tenant deleted (deleted_at set): admins can restore or reassign them.
+type Device = ApiDevice;
 type Tenant = Database['public']['Tables']['tenants']['Row'];
 
 interface NotehubDevice {
@@ -82,36 +82,17 @@ export default function DeviceOverview() {
     }
   };
 
-  const syncWithNotehub = async (action: 'status' | 'sync' = 'status') => {
-    const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-    const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  const syncWithNotehub = (action: 'status' | 'sync' = 'status') => DeviceService.fleetSync(action);
 
-    const response = await fetch(
-      `${SUPABASE_URL}/functions/v1/admin-sync-devices?action=${action}`,
-      {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
-          'apikey': SUPABASE_ANON_KEY,
-        },
-      }
-    );
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.details || error.error || 'Failed to sync with Notehub');
-    }
-
-    return await response.json();
-  };
+  const loadAllDevices = () => DeviceService.getDevices(undefined, { deleted: 'include' });
 
   const loadDevices = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const supabaseDevices = await DeviceService.getDevices();
-      setDevices(supabaseDevices);
+      const portalDevices = await loadAllDevices();
+      setDevices(portalDevices);
 
       // Try to sync with Notehub via edge function
       try {
@@ -124,7 +105,8 @@ export default function DeviceOverview() {
           lastSync: syncResult.lastSync || new Date().toISOString(),
           totalDevices: syncResult.totalDevices || 0,
           syncedDevices: syncResult.syncedDevices || 0,
-          orphanedDevices: syncResult.orphanedDevices || [],
+          // The full rows, so "Fix" can open them in the edit form.
+          orphanedDevices: portalDevices.filter(d => (syncResult.orphanedDevices || []).some(o => o.id === d.id)),
           unregisteredDevices: syncResult.unregisteredDevices || []
         });
 
@@ -134,12 +116,12 @@ export default function DeviceOverview() {
         }
 
         // Reload devices after sync to get updated last_seen
-        const updatedDevices = await DeviceService.getDevices();
+        const updatedDevices = await loadAllDevices();
         setDevices(updatedDevices);
       } catch (notehubError: any) {
         console.error('Error syncing with Notehub:', notehubError);
         if (notehubError.message.includes('credentials not configured')) {
-          setError('Notehub credentials not configured. Please set NOTEHUB_CLIENT_ID and NOTEHUB_CLIENT_SECRET in Supabase Edge Function environment variables.');
+          setError('Notehub credentials not configured. Set NOTEHUB_AUTH_TOKEN (or NOTEHUB_CLIENT_ID and NOTEHUB_CLIENT_SECRET) in the server\'s deploy/.env.');
         } else {
           setError(`Notehub integration error: ${notehubError.message}`);
         }
@@ -153,15 +135,15 @@ export default function DeviceOverview() {
     }
   };
 
-  const calculateSyncStatus = (supabaseDevices: Device[], notehubData: NotehubDevice[]) => {
-    const supabaseDeviceMap = new Map(supabaseDevices.map(d => [d.notehub_device_uid, d]).filter(([uid]) => uid));
+  const calculateSyncStatus = (portalDevices: Device[], notehubData: NotehubDevice[]) => {
+    const portalDeviceMap = new Map(portalDevices.map(d => [d.notehub_device_uid, d]).filter(([uid]) => uid));
     const notehubDeviceMap = new Map(notehubData.map(d => [d.uid, d]));
 
     const orphanedDevices: Device[] = [];
     const unregisteredDevices: NotehubDevice[] = [];
 
     // Check for orphaned devices
-    supabaseDevices.forEach(device => {
+    portalDevices.forEach(device => {
       if (device.notehub_device_uid) {
         const notehubDevice = notehubDeviceMap.get(device.notehub_device_uid);
         if (!notehubDevice) {
@@ -172,7 +154,7 @@ export default function DeviceOverview() {
 
     // Check for unregistered devices
     notehubData.forEach(notehubDevice => {
-      if (!supabaseDeviceMap.has(notehubDevice.uid)) {
+      if (!portalDeviceMap.has(notehubDevice.uid)) {
         unregisteredDevices.push(notehubDevice);
       }
     });
@@ -180,7 +162,7 @@ export default function DeviceOverview() {
     setSyncStatus({
       lastSync: new Date().toISOString(),
       totalDevices: notehubData.length,
-      syncedDevices: supabaseDevices.filter(d => d.notehub_device_uid).length,
+      syncedDevices: portalDevices.filter(d => d.notehub_device_uid).length,
       orphanedDevices,
       unregisteredDevices
     });
@@ -298,17 +280,30 @@ export default function DeviceOverview() {
     }
   };
 
+  // An admin's delete is permanent: the device, its history and its Notehub
+  // device go. (A tenant's delete only marks the device deleted.)
   const handleDeleteDevice = async (deviceId: string) => {
-    if (!confirm('Are you sure you want to delete this device? This action cannot be undone.')) {
+    if (!confirm('Delete this device permanently? It is removed from Notehub and all its readings are erased. This cannot be undone.')) {
       return;
     }
 
     try {
-      await DeviceService.deleteDevice(deviceId);
+      await DeviceService.deleteDevicePermanently(deviceId);
       await loadDevices();
     } catch (error) {
       console.error('Error deleting device:', error);
-      alert('Failed to delete device. Please try again.');
+      alert('Failed to delete device: ' + (error as Error).message);
+    }
+  };
+
+  const handleRestoreDevice = async (device: Device) => {
+    if (!confirm(`Restore "${device.name}" for its tenant?`)) return;
+    try {
+      await DeviceService.restoreDevice(device.id);
+      setDevices(await loadAllDevices());
+    } catch (error) {
+      console.error('Error restoring device:', error);
+      alert('Failed to restore device: ' + (error as Error).message);
     }
   };
 
@@ -347,20 +342,14 @@ export default function DeviceOverview() {
   const openSettingsModal = async (device: Device) => {
     setSelectedDevice(device);
 
-    if (!supabaseServiceRole) return;
-
     try {
-      const { data: leakSettings } = await supabaseServiceRole
-        .from('leak_detection_settings')
-        .select('*')
-        .eq('tenant_id', device.tenant_id)
-        .maybeSingle();
-
-      const { data: deviceLeakSettings } = await supabaseServiceRole
-        .from('leak_detection_settings')
-        .select('*')
-        .eq('device_id', device.id)
-        .maybeSingle();
+      // The tenant's defaults (device_id null) and this device's own row, if any.
+      const [tenantRows, deviceRows] = await Promise.all([
+        device.tenant_id ? LeakSettingsService.getSettings({ tenantId: device.tenant_id }) : Promise.resolve([]),
+        LeakSettingsService.getSettings({ deviceId: device.id }),
+      ]);
+      const leakSettings = tenantRows.find(s => s.device_id === null) ?? null;
+      const deviceLeakSettings = deviceRows[0] ?? null;
 
       setDeviceSettings({
         alertConfig: device.alert_config,
@@ -400,8 +389,7 @@ export default function DeviceOverview() {
       // Use the shared assignment service
       const results = await DeviceFleetAssignmentService.assignDevicesToTenant(
         deviceIds,
-        selectedTenantId,
-        selectedTenant.company
+        selectedTenantId
       );
 
       const successCount = results.filter(r => r.success).length;
@@ -416,8 +404,8 @@ export default function DeviceOverview() {
       setSelectedTenantId('');
 
       // Just reload from Supabase to avoid rate limits
-      const supabaseDevices = await DeviceService.getDevices();
-      setDevices(supabaseDevices);
+      const portalDevices = await loadAllDevices();
+      setDevices(portalDevices);
 
       alert(`Successfully assigned ${successCount} device(s) to tenant`);
     } catch (error) {
@@ -437,11 +425,12 @@ export default function DeviceOverview() {
     }
 
     try {
-      await DeviceService.updateDevice(device.id, { tenant_id: null });
+      // Also moves it to Notehub's "Unassigned" fleet.
+      await DeviceFleetAssignmentService.unassignDeviceFromTenant(device.id);
 
       // Reload devices
-      const supabaseDevices = await DeviceService.getDevices();
-      setDevices(supabaseDevices);
+      const portalDevices = await loadAllDevices();
+      setDevices(portalDevices);
 
       alert('Device successfully unassigned from tenant');
     } catch (error) {
@@ -479,8 +468,10 @@ export default function DeviceOverview() {
 
   // Calculate statistics
   const displayedDevices = devices;
-  const totalDevices = devices.length;
-  const onlineDevices = devices.filter(device => calculateActualStatus(device) === 'online').length;
+  // Counts leave out devices tenants deleted (listed under "Deleted by tenant").
+  const activeDevices = devices.filter(device => !device.deleted_at);
+  const totalDevices = activeDevices.length;
+  const onlineDevices = activeDevices.filter(device => calculateActualStatus(device) === 'online').length;
 
   // Filter devices based on search and status
   const filteredDevices = devices.filter(device => {
@@ -488,7 +479,8 @@ export default function DeviceOverview() {
                    device.device_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
                    device.location.toLowerCase().includes(searchTerm.toLowerCase());
     const actualStatus = calculateActualStatus(device);
-    const matchesStatus = statusFilter === 'all' || actualStatus === statusFilter;
+    const matchesStatus = statusFilter === 'all'
+      || (statusFilter === 'deleted' ? !!device.deleted_at : !device.deleted_at && actualStatus === statusFilter);
     return matchesSearch && matchesStatus;
   });
 
@@ -740,6 +732,7 @@ export default function DeviceOverview() {
                 <option value="online">Online</option>
                 <option value="offline">Offline</option>
                 <option value="maintenance">Maintenance</option>
+                <option value="deleted">Deleted by tenant</option>
               </select>
             </div>
           </div>
@@ -790,6 +783,14 @@ export default function DeviceOverview() {
                         <div>
                           <p className="font-medium text-gray-900">{device.name}</p>
                           <p className="text-sm text-gray-500">{device.device_id}</p>
+                          {device.deleted_at && (
+                            <span
+                              className="inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700 whitespace-nowrap"
+                              title={`Deleted ${new Date(device.deleted_at).toLocaleString()}`}
+                            >
+                              Deleted by tenant
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-4 px-6">
@@ -839,7 +840,16 @@ export default function DeviceOverview() {
                       </td>
                       <td className="py-4 px-6">
                         <div className="flex items-center space-x-2">
-                          {device.tenant_id ? (
+                          {device.deleted_at && (
+                            <button
+                              onClick={() => handleRestoreDevice(device)}
+                              className="p-1 rounded hover:bg-gray-100 transition-colors"
+                              title="Restore for its tenant"
+                            >
+                              <RotateCcw className="h-4 w-4 text-blue-600" />
+                            </button>
+                          )}
+                          {device.tenant_id && !device.deleted_at ? (
                             <button
                               onClick={() => handleUnassignFromTenant(device)}
                               className="p-1 rounded hover:bg-red-100 transition-colors"
@@ -851,7 +861,7 @@ export default function DeviceOverview() {
                             <button
                               onClick={() => openAssignModal(device)}
                               className="p-1 rounded hover:bg-gray-100 transition-colors"
-                              title="Assign to Tenant"
+                              title={device.deleted_at ? 'Assign to a tenant (also restores it)' : 'Assign to Tenant'}
                             >
                               <UserPlus className="h-4 w-4 text-green-600" />
                             </button>
@@ -873,7 +883,7 @@ export default function DeviceOverview() {
                           <button
                             onClick={() => handleDeleteDevice(device.id)}
                             className="p-1 rounded hover:bg-gray-100 transition-colors"
-                            title="Delete Device"
+                            title="Delete permanently"
                           >
                             <Trash2 className="h-4 w-4 text-red-600" />
                           </button>

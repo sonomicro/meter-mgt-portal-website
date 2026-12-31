@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { TrendingUp, Users, Activity, Globe, Server, Zap, Database, Clock, HardDrive } from 'lucide-react';
 import { TenantService, DeviceService } from '../../services/database';
 import { getDeviceUsageStats, getDataUsageTrends, formatBytes } from '../../services/dataUsage';
-import type { Database as SupabaseDatabase } from '../../lib/supabase';
+import type { Database as SupabaseDatabase } from '../../lib/dbTypes';
 import { averageBattery } from '../../lib/battery';
 
 type Tenant = SupabaseDatabase['public']['Tables']['tenants']['Row'];

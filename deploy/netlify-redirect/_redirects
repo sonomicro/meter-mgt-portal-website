@@ -1,0 +1,5 @@
+# The portal moved to the Linode (deploy/README.md). This Netlify site only
+# forwards the old address, which meters still write into their NFC tags
+# (sonomicro-management.netlify.app/s?...); the query string, which carries
+# the snapshot, is passed on. 302, not 301: browsers would cache a 301 forever.
+/*   https://mypage.sonomicro.com/:splat   302!

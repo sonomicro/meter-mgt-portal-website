@@ -1,0 +1,73 @@
+# Production stack for the Linode server: PostgreSQL, the API and Caddy
+# (HTTPS with automatic Let's Encrypt certificates). See deploy/README.md.
+#
+#   cp .env.example .env    # fill it in
+#   docker compose up -d --build
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: meter
+      POSTGRES_USER: meter
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Only reachable from the server itself (use an SSH tunnel for DBeaver/psql).
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meter -d meter"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://meter:${POSTGRES_PASSWORD}@db:5432/meter
+      PORT: "3000"
+      TRUST_PROXY: "true"
+    volumes:
+      - uploads:/data/uploads
+
+  # Caddy, with the frontend built in (see web.Dockerfile).
+  caddy:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      # Without a website, a name nobody reaches (see the Caddyfile).
+      WEBSITE_DOMAIN: ${WEBSITE_DOMAIN:-http://website.localhost}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - default
+      - web
+
+# Shared with the company website's own compose project, whose container
+# Caddy forwards the website's domain to (deploy/README.md).
+networks:
+  web:
+    name: sonomicro-web
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:

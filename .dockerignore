@@ -1,0 +1,11 @@
+# Build context for deploy/web.Dockerfile (the frontend). The API's image is
+# built from server/ and has its own .dockerignore.
+.git
+.env
+.env.*
+node_modules
+dist
+server
+supabase
+graphify-out
+*.png

@@ -1,0 +1,59 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+
+	# Uploaded tenant logos, served by the API from its uploads volume.
+	handle /uploads/* {
+		reverse_proxy api:3000
+	}
+
+	# The frontend, built into the Caddy image (deploy/web.Dockerfile), as a
+	# single-page app: unknown paths, like the public NFC page /s, get
+	# index.html and the app picks the screen.
+	handle {
+		root * /srv
+
+		# Built files have content hashes in their names: cache them for good.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# Everything else (index.html, for any app path) must be checked
+		# every time, so a deploy reaches browsers.
+		@other not path /assets/*
+		header @other Cache-Control "no-cache"
+
+		header {
+			X-Content-Type-Options nosniff
+			Referrer-Policy strict-origin-when-cross-origin
+			X-Frame-Options DENY
+		}
+
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# The company website, when this server hosts it too (deploy/README.md, "The
+# company website"): its own container from its own repository, on the shared
+# "sonomicro-web" network. Without WEBSITE_DOMAIN (docker-compose.yml) it only
+# answers http://website.localhost, inside the container.
+{$WEBSITE_DOMAIN} {
+	encode zstd gzip
+
+	# sonomicro.com -> www.sonomicro.com, the address the site uses.
+	@bare host sonomicro.com
+	redir @bare https://www.sonomicro.com{uri} permanent
+
+	# The website's /api/contact and /api/cms/* are the API's /api/website/*;
+	# nothing else of the API is reachable on the website's address.
+	handle_path /api/* {
+		rewrite * /api/website{path}
+		reverse_proxy api:3000
+	}
+
+	handle {
+		reverse_proxy website:80
+	}
+}

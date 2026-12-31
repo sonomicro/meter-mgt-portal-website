@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Download, TrendingUp, TrendingDown, BarChart3, FileText, Filter, Droplets, Activity, AlertTriangle, WifiOff, Clock, Zap, Thermometer, Gauge } from 'lucide-react';
 import { Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ComposedChart, Area } from 'recharts';
-import { supabaseServiceRole } from '../../lib/supabase';
+import { DeviceService, FleetGroupService, LeakSettingsService, ReadingService, type Reading } from '../../services/database';
 import { getCurrentUser } from '../../services/auth';
-import type { Database } from '../../lib/supabase';
+import type { Database } from '../../lib/dbTypes';
 import { batteryLabel, batteryReading } from '../../lib/battery';
 
 type Device = Database['public']['Tables']['devices']['Row'];
-type DeviceData = Database['public']['Tables']['device_data']['Row'];
 type FleetGroup = Database['public']['Tables']['fleet_groups']['Row'];
 
 interface DailyUsage {
@@ -260,7 +259,7 @@ export default function WaterUsage() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [fleetGroups, setFleetGroups] = useState<FleetGroup[]>([]);
   const [usageData, setUsageData] = useState<DailyUsage[]>([]);
-  const [rawDeviceData, setRawDeviceData] = useState<DeviceData[]>([]);
+  const [rawDeviceData, setRawDeviceData] = useState<Reading[]>([]);
   const [deviceUsageBreakdown, setDeviceUsageBreakdown] = useState<DeviceUsagePercent[]>([]);
   const [hourlyPatterns, setHourlyPatterns] = useState<HourlyPattern[]>([]);
   const [envData, setEnvData] = useState<EnvPoint[]>([]);
@@ -289,37 +288,16 @@ export default function WaterUsage() {
         return;
       }
 
-      if (!supabaseServiceRole) {
-        console.error('Service role client not available');
-        return;
-      }
+      // The server returns only this tenant's devices, groups and settings.
+      const [userDevices, groups, leakSettings] = await Promise.all([
+        DeviceService.getDevices(),
+        FleetGroupService.getFleetGroups(),
+        LeakSettingsService.getSettings({}),
+      ]);
 
-      // Load devices with computed status
-      const { data: userDevices, error: devicesError } = await supabaseServiceRole
-        .rpc('get_devices_with_status', { filter_tenant_id: user.id });
-
-      if (devicesError) {
-        console.error('Error fetching devices:', devicesError);
-        return;
-      }
-
-      setDevices(userDevices || []);
-
-      // Load fleet groups
-      const { data: groups } = await supabaseServiceRole
-        .from('fleet_groups')
-        .select('*')
-        .eq('tenant_id', user.id);
-
-      setFleetGroups(groups || []);
-
-      // Load leak detection settings
-      const { data: leakSettings } = await supabaseServiceRole
-        .from('leak_detection_settings')
-        .select('*')
-        .eq('tenant_id', user.id);
-
-      setLeakDetectionSettings(leakSettings || []);
+      setDevices(userDevices);
+      setFleetGroups(groups);
+      setLeakDetectionSettings(leakSettings);
 
       if (!userDevices || userDevices.length === 0) {
         setUsageData([]);
@@ -347,28 +325,12 @@ export default function WaterUsage() {
           break;
       }
 
-      // Build query for device data
-      let query = supabaseServiceRole
-        .from('device_data')
-        .select('device_id, timestamp, flow_rate, total_volume, period_s, battery_level')
-        .gte('timestamp', startDate.toISOString())
-        .lte('timestamp', endDate.toISOString())
-        .order('timestamp', { ascending: true });
-
-      // Filter by device if selected
-      if (selectedDevice !== 'all') {
-        query = query.eq('device_id', selectedDevice);
-      } else {
-        // Filter by all tenant devices
-        query = query.in('device_id', userDevices.map(d => d.id));
-      }
-
-      const { data: deviceDataRecords, error: dataError } = await query;
-
-      if (dataError) {
-        console.error('Error fetching device data:', dataError);
-        return;
-      }
+      // The selected device, or all of the tenant's devices.
+      const deviceDataRecords = await ReadingService.getReadings({
+        from: startDate,
+        to: endDate,
+        deviceId: selectedDevice !== 'all' ? selectedDevice : undefined,
+      });
 
       // Store raw device data for export
       setRawDeviceData(deviceDataRecords || []);
@@ -425,23 +387,12 @@ export default function WaterUsage() {
         ? [selectedDevice]
         : (userDevices.length === 1 ? [userDevices[0].id] : []);
       if (envDeviceIds.length === 1) {
-        const { data: envRows } = await supabaseServiceRole
-          .from('device_env_data')
-          .select('timestamp, temperature_c, humidity_rh, temperature_min_c, temperature_max_c, temperature_avg_c, humidity_min_rh, humidity_max_rh, humidity_avg_rh, samples, period_s')
-          .eq('device_id', envDeviceIds[0])
-          .gte('timestamp', startDate.toISOString())
-          .lte('timestamp', endDate.toISOString())
-          .order('timestamp', { ascending: true });
-        setEnvData(((envRows || []) as EnvRow[]).map(toEnvPoint));
-
-        const { data: qualityRows } = await supabaseServiceRole
-          .from('device_quality_data')
-          .select('timestamp, interval_cycles, interval_mean_score, interval_error_pct, interval_sub_amp, interval_sub_lock, interval_sub_rep, interval_sub_plaus, interval_missed_blocks, reason_dominant')
-          .eq('device_id', envDeviceIds[0])
-          .gte('timestamp', startDate.toISOString())
-          .lte('timestamp', endDate.toISOString())
-          .order('timestamp', { ascending: true });
-        setQualityData(((qualityRows || []) as QualityRow[]).map(toQualityPoint).filter(p => p.score !== null));
+        const [envRows, qualityRows] = await Promise.all([
+          ReadingService.getEnvironment(envDeviceIds[0], startDate, endDate),
+          ReadingService.getQuality(envDeviceIds[0], startDate, endDate),
+        ]);
+        setEnvData((envRows as EnvRow[]).map(toEnvPoint));
+        setQualityData((qualityRows as QualityRow[]).map(toQualityPoint).filter(p => p.score !== null));
       } else {
         setEnvData([]);
         setQualityData([]);
@@ -451,11 +402,7 @@ export default function WaterUsage() {
       const weekAgo = new Date();
       weekAgo.setDate(weekAgo.getDate() - 7);
 
-      const { data: hourlyData } = await supabaseServiceRole
-        .from('device_data')
-        .select('device_id, timestamp, total_volume, period_s')
-        .gte('timestamp', weekAgo.toISOString())
-        .in('device_id', userDevices.map(d => d.id));
+      const hourlyData = await ReadingService.getReadings({ from: weekAgo });
 
       const hourlyMap = new Map<string, number>();
       const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Save, User, Bell, Shield, Key, Mail, Phone, Building, Settings, AlertTriangle, Upload, Image } from 'lucide-react';
-import { supabaseServiceRole, supabase } from '../../lib/supabase';
-import { getCurrentUser } from '../../services/auth';
-import { TenantService } from '../../services/database';
-import type { Database } from '../../lib/supabase';
+import { getCurrentUser, updatePassword } from '../../services/auth';
+import { DeviceService, LeakSettingsService, TenantService } from '../../services/database';
+import type { Database } from '../../lib/dbTypes';
 
 type Device = Database['public']['Tables']['devices']['Row'];
 type LeakDetectionSetting = Database['public']['Tables']['leak_detection_settings']['Row'];
@@ -71,21 +70,17 @@ export default function TenantSettings() {
   const loadDevicesAndSettings = async () => {
     try {
       const user = await getCurrentUser();
-      if (!user || user.role !== 'tenant' || !supabaseServiceRole) return;
+      if (!user || user.role !== 'tenant') return;
 
-      const { data: userDevices } = await supabaseServiceRole
-        .rpc('get_devices_with_status', { filter_tenant_id: user.id });
+      const [userDevices, leakSettings] = await Promise.all([
+        DeviceService.getDevices(),
+        LeakSettingsService.getSettings({}),
+      ]);
 
-      setDevices(userDevices || []);
+      setDevices(userDevices);
+      setLeakDetectionSettings(leakSettings);
 
-      const { data: leakSettings } = await supabaseServiceRole
-        .from('leak_detection_settings')
-        .select('*')
-        .eq('tenant_id', user.id);
-
-      setLeakDetectionSettings(leakSettings || []);
-
-      const globalSetting = leakSettings?.find(s => s.device_id === null);
+      const globalSetting = leakSettings.find(s => s.device_id === null);
       if (globalSetting) {
         setGlobalLeakDetection({
           enabled: globalSetting.enabled,
@@ -133,49 +128,7 @@ export default function TenantSettings() {
         return;
       }
 
-      if (!supabaseServiceRole) {
-        alert('Storage service not available. Please contact support.');
-        return;
-      }
-
-      const tenantId = user.id;
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${tenantId}/logo.${fileExt}`;
-      console.log('Uploading file:', fileName);
-
-      const { data: uploadData, error: uploadError } = await supabaseServiceRole.storage
-        .from('tenant-logos')
-        .upload(fileName, file, {
-          upsert: true,
-          contentType: file.type,
-        });
-
-      if (uploadError) {
-        console.error('Upload error:', uploadError);
-        alert('Failed to upload logo: ' + uploadError.message);
-        return;
-      }
-
-      console.log('Upload successful:', uploadData);
-
-      const { data: publicUrlData } = supabaseServiceRole.storage
-        .from('tenant-logos')
-        .getPublicUrl(fileName);
-
-      const publicUrl = publicUrlData.publicUrl;
-      console.log('Public URL:', publicUrl);
-
-      const { error: updateError } = await supabaseServiceRole
-        .from('tenants')
-        .update({ logo_url: publicUrl })
-        .eq('id', tenantId);
-
-      if (updateError) {
-        console.error('Update error:', updateError);
-        alert('Failed to update logo URL: ' + updateError.message);
-        return;
-      }
-
+      const publicUrl = await TenantService.uploadLogo(user.id, file);
       console.log('Tenant updated successfully');
       setLogoUrl(publicUrl);
       alert('Logo uploaded successfully!');
@@ -198,23 +151,7 @@ export default function TenantSettings() {
         return;
       }
 
-      if (!supabaseServiceRole) {
-        alert('Storage service not available');
-        return;
-      }
-
-      const tenantId = user.id;
-
-      const { error: updateError } = await supabaseServiceRole
-        .from('tenants')
-        .update({ logo_url: null })
-        .eq('id', tenantId);
-
-      if (updateError) {
-        console.error('Update error:', updateError);
-        alert('Failed to remove logo');
-        return;
-      }
+      await TenantService.removeLogo(user.id);
 
       setLogoUrl(null);
       alert('Logo removed successfully!');
@@ -225,6 +162,28 @@ export default function TenantSettings() {
       alert('Failed to remove logo');
     } finally {
       setUploadingLogo(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (activeTab !== 'security') return;
+    if (!settings.currentPassword || !settings.newPassword) {
+      alert('Enter your current password and a new password.');
+      return;
+    }
+    if (settings.newPassword !== settings.confirmPassword) {
+      alert('The new passwords do not match.');
+      return;
+    }
+    try {
+      setLoading(true);
+      await updatePassword(settings.currentPassword, settings.newPassword);
+      setSettings(prev => ({ ...prev, currentPassword: '', newPassword: '', confirmPassword: '' }));
+      alert('Password changed.');
+    } catch (error) {
+      alert('Failed to change password: ' + (error as Error).message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -524,34 +483,8 @@ export default function TenantSettings() {
 
   const toggleDeviceLeakDetection = async (deviceId: string, enabled: boolean) => {
     try {
-      const user = await getCurrentUser();
-      if (!user || !supabaseServiceRole) return;
-
-      const existingSetting = leakDetectionSettings.find(s => s.device_id === deviceId);
-
-      const { error } = existingSetting
-        ? await supabaseServiceRole
-            .from('leak_detection_settings')
-            .update({ enabled })
-            .eq('id', existingSetting.id)
-        : await supabaseServiceRole
-            .from('leak_detection_settings')
-            .insert({
-              tenant_id: user.id,
-              device_id: deviceId,
-              enabled,
-              flow_duration_threshold: globalLeakDetection.flowDurationThreshold,
-              min_flow_rate_threshold: globalLeakDetection.minFlowRateThreshold,
-              no_flow_enabled: globalLeakDetection.noFlowEnabled,
-              no_flow_duration_threshold: globalLeakDetection.noFlowDurationThreshold,
-              max_flow_rate_threshold: globalLeakDetection.maxFlowRateThreshold
-            });
-
-      if (error) {
-        console.error('Error updating device leak detection:', error);
-        alert(`Failed to update leak detection: ${error.message}`);
-        return;
-      }
+      // A new device row starts from the tenant's defaults (on the server).
+      await LeakSettingsService.saveSettings(deviceId, { enabled });
 
       await loadDevicesAndSettings();
     } catch (error) {
@@ -561,34 +494,8 @@ export default function TenantSettings() {
 
   const toggleDeviceNoFlowDetection = async (deviceId: string, noFlowEnabled: boolean) => {
     try {
-      const user = await getCurrentUser();
-      if (!user || !supabaseServiceRole) return;
-
-      const existingSetting = leakDetectionSettings.find(s => s.device_id === deviceId);
-
-      const { error } = existingSetting
-        ? await supabaseServiceRole
-            .from('leak_detection_settings')
-            .update({ no_flow_enabled: noFlowEnabled })
-            .eq('id', existingSetting.id)
-        : await supabaseServiceRole
-            .from('leak_detection_settings')
-            .insert({
-              tenant_id: user.id,
-              device_id: deviceId,
-              enabled: globalLeakDetection.enabled,
-              flow_duration_threshold: globalLeakDetection.flowDurationThreshold,
-              min_flow_rate_threshold: globalLeakDetection.minFlowRateThreshold,
-              no_flow_enabled: noFlowEnabled,
-              no_flow_duration_threshold: globalLeakDetection.noFlowDurationThreshold,
-              max_flow_rate_threshold: globalLeakDetection.maxFlowRateThreshold
-            });
-
-      if (error) {
-        console.error('Error updating device no-flow detection:', error);
-        alert(`Failed to update no-flow detection: ${error.message}`);
-        return;
-      }
+      // A new device row starts from the tenant's defaults (on the server).
+      await LeakSettingsService.saveSettings(deviceId, { no_flow_enabled: noFlowEnabled });
 
       await loadDevicesAndSettings();
     } catch (error) {
@@ -598,48 +505,21 @@ export default function TenantSettings() {
 
   const saveDeviceLeakThresholds = async (deviceId: string): Promise<boolean> => {
     try {
-      const user = await getCurrentUser();
-      if (!user || !supabaseServiceRole) return false;
-
       const edit = deviceThresholdEdits[deviceId];
       if (!edit) return false;
 
-      const existingSetting = leakDetectionSettings.find(s => s.device_id === deviceId);
-
-      const { error } = existingSetting
-        ? await supabaseServiceRole
-            .from('leak_detection_settings')
-            .update({
-              flow_duration_threshold: edit.flowDurationThreshold,
-              min_flow_rate_threshold: edit.minFlowRateThreshold,
-              no_flow_duration_threshold: edit.noFlowDurationThreshold,
-              max_flow_rate_threshold: edit.maxFlowRateThreshold
-            })
-            .eq('id', existingSetting.id)
-        : await supabaseServiceRole
-            .from('leak_detection_settings')
-            .insert({
-              tenant_id: user.id,
-              device_id: deviceId,
-              enabled: globalLeakDetection.enabled,
-              flow_duration_threshold: edit.flowDurationThreshold,
-              min_flow_rate_threshold: edit.minFlowRateThreshold,
-              no_flow_enabled: globalLeakDetection.noFlowEnabled,
-              no_flow_duration_threshold: edit.noFlowDurationThreshold,
-              max_flow_rate_threshold: edit.maxFlowRateThreshold
-            });
-
-      if (error) {
-        console.error('Error saving device leak thresholds:', error);
-        alert(`Failed to save device thresholds: ${error.message}`);
-        return false;
-      }
+      await LeakSettingsService.saveSettings(deviceId, {
+        flow_duration_threshold: edit.flowDurationThreshold,
+        min_flow_rate_threshold: edit.minFlowRateThreshold,
+        no_flow_duration_threshold: edit.noFlowDurationThreshold,
+        max_flow_rate_threshold: edit.maxFlowRateThreshold
+      });
 
       await loadDevicesAndSettings();
       return true;
     } catch (error) {
       console.error('Error saving device leak thresholds:', error);
-      alert('Failed to save device thresholds');
+      alert('Failed to save device thresholds: ' + (error as Error).message);
       return false;
     }
   };
@@ -647,47 +527,20 @@ export default function TenantSettings() {
   const saveGlobalLeakDetection = async () => {
     try {
       setLoading(true);
-      const user = await getCurrentUser();
-      if (!user || !supabaseServiceRole) return;
-
-      const globalSetting = leakDetectionSettings.find(s => s.device_id === null);
-
-      const { error } = globalSetting
-        ? await supabaseServiceRole
-            .from('leak_detection_settings')
-            .update({
-              enabled: globalLeakDetection.enabled,
-              flow_duration_threshold: globalLeakDetection.flowDurationThreshold,
-              min_flow_rate_threshold: globalLeakDetection.minFlowRateThreshold,
-              no_flow_enabled: globalLeakDetection.noFlowEnabled,
-              no_flow_duration_threshold: globalLeakDetection.noFlowDurationThreshold,
-              max_flow_rate_threshold: globalLeakDetection.maxFlowRateThreshold
-            })
-            .eq('id', globalSetting.id)
-        : await supabaseServiceRole
-            .from('leak_detection_settings')
-            .insert({
-              tenant_id: user.id,
-              device_id: null,
-              enabled: globalLeakDetection.enabled,
-              flow_duration_threshold: globalLeakDetection.flowDurationThreshold,
-              min_flow_rate_threshold: globalLeakDetection.minFlowRateThreshold,
-              no_flow_enabled: globalLeakDetection.noFlowEnabled,
-              no_flow_duration_threshold: globalLeakDetection.noFlowDurationThreshold,
-              max_flow_rate_threshold: globalLeakDetection.maxFlowRateThreshold
-            });
-
-      if (error) {
-        console.error('Error saving global leak detection:', error);
-        alert(`Failed to save settings: ${error.message}`);
-        return;
-      }
+      await LeakSettingsService.saveSettings(null, {
+        enabled: globalLeakDetection.enabled,
+        flow_duration_threshold: globalLeakDetection.flowDurationThreshold,
+        min_flow_rate_threshold: globalLeakDetection.minFlowRateThreshold,
+        no_flow_enabled: globalLeakDetection.noFlowEnabled,
+        no_flow_duration_threshold: globalLeakDetection.noFlowDurationThreshold,
+        max_flow_rate_threshold: globalLeakDetection.maxFlowRateThreshold
+      });
 
       await loadDevicesAndSettings();
       alert('Leak detection settings saved successfully!');
     } catch (error) {
       console.error('Error saving global leak detection:', error);
-      alert('Failed to save settings');
+      alert('Failed to save settings: ' + (error as Error).message);
     } finally {
       setLoading(false);
     }
@@ -1065,7 +918,7 @@ export default function TenantSettings() {
         </div>
 
         <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex justify-end">
-          <button className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center space-x-2">
+          <button onClick={handleSave} disabled={loading} className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center space-x-2 disabled:opacity-50">
             <Save className="h-4 w-4" />
             <span>Save Changes</span>
           </button>
